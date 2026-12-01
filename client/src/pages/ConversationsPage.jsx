@@ -1,8 +1,11 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { supabase } from '../supabaseClient';
 import { useAuth } from '../context/AuthContext';
 import leadflowService from '../services/leadflowService';
 import { getActiveOrganizationId } from '../utils/organization';
+import { stripMarkdown } from '../utils/stripMarkdown';
 import {
     MessageSquare, Search, User, Loader2, Send, Inbox,
     Sparkles, ChevronLeft, ChevronRight, PanelLeftOpen,
@@ -148,28 +151,41 @@ function ConversationsPage() {
             const [custRes, leadsRes, msgsRes] = await Promise.all([
                 customerIds.length > 0 ? supabase.from('customers').select('*').in('id', customerIds) : { data: [] },
                 convIds.length > 0 ? supabase.from('leads').select('*').in('conversationId', convIds) : { data: [] },
-                convIds.length > 0 ? supabase.from('messages').select('conversationId').in('conversationId', convIds) : { data: [] },
+                convIds.length > 0
+                    ? supabase
+                        .from('messages')
+                        .select('id, conversationId, content, sender, createdAt')
+                        .in('conversationId', convIds)
+                        .order('createdAt', { ascending: false })
+                    : { data: [] },
             ]);
 
             const customerMap = (custRes.data || []).reduce((acc, c) => ({ ...acc, [c.id]: c }), {});
             const leadMap = (leadsRes.data || []).reduce((acc, l) => ({ ...acc, [l.conversationId]: l }), {});
             const msgCountMap = {};
+            const lastMessageMap = {};
             (msgsRes.data || []).forEach((m) => {
                 msgCountMap[m.conversationId] = (msgCountMap[m.conversationId] || 0) + 1;
+                if (!lastMessageMap[m.conversationId]) {
+                    lastMessageMap[m.conversationId] = m;
+                }
             });
 
             const combined = (convData || []).map((conv) => ({
                 ...conv,
                 customer: customerMap[conv.customerId] || { name: 'Customer' },
                 lead: leadMap[conv.id] || null,
+                lastMessage: lastMessageMap[conv.id] || null,
                 _count: { messages: msgCountMap[conv.id] || 0 },
             }));
 
+            const qLower = searchQuery.toLowerCase();
             const filtered = searchQuery
                 ? combined.filter(
                     (c) =>
-                        (c.customer?.name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-                        (c.channel || '').toLowerCase().includes(searchQuery.toLowerCase())
+                        (c.customer?.name || '').toLowerCase().includes(qLower) ||
+                        (c.channel || '').toLowerCase().includes(qLower) ||
+                        stripMarkdown(c.lastMessage?.content || '').toLowerCase().includes(qLower)
                 )
                 : combined;
 
@@ -251,6 +267,19 @@ function ConversationsPage() {
                     }
                     if (payload.new) {
                         setMessages((prev) => mergeNormalizedMessages(prev, payload.new));
+                        if (payload.eventType === 'INSERT') {
+                            setConversations((prev) =>
+                                prev.map((c) =>
+                                    c.id === activeConvId
+                                        ? {
+                                            ...c,
+                                            lastMessage: payload.new,
+                                            lastMessageAt: payload.new.createdAt || c.lastMessageAt,
+                                        }
+                                        : c
+                                )
+                            );
+                        }
                     }
                 }
             )
@@ -574,9 +603,19 @@ function ConversationsPage() {
                                         </span>
                                     </div>
                                     <div style={{ fontSize: '12px', color: 'var(--text-secondary, #A9ADB8)', marginBottom: '6px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                        {conv.channel || 'TELEGRAM'} · {conv._count?.messages || 0} messages
+                                        {conv.lastMessage?.content
+                                            ? stripMarkdown(conv.lastMessage.content)
+                                            : `${conv.channel || 'TELEGRAM'} · ${conv._count?.messages || 0} messages`}
                                     </div>
                                     <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
+                                        <span style={{
+                                            fontSize: '10px', padding: '2px 7px', borderRadius: '8px',
+                                            background: 'rgba(255, 255, 255, 0.05)',
+                                            color: 'var(--text-secondary, #A9ADB8)',
+                                            fontWeight: 600
+                                        }}>
+                                            {conv.channel || 'TELEGRAM'}
+                                        </span>
                                         <span style={{
                                             fontSize: '10px', padding: '2px 7px', borderRadius: '8px',
                                             background: STATUS_COLORS[conv.status]?.bg || 'rgba(107,114,128,0.12)',
@@ -904,7 +943,6 @@ function ConversationsPage() {
                                                     fontSize: '13px',
                                                     lineHeight: 1.55,
                                                     boxShadow: '0 2px 8px rgba(0, 0, 0, 0.18)',
-                                                    whiteSpace: 'pre-wrap',
                                                 }}
                                             >
                                                 <div
@@ -1031,7 +1069,39 @@ function ConversationsPage() {
                                                         </div>
                                                     </div>
                                                 ) : (
-                                                    <div>{message.content}</div>
+                                                    <div className="lf-chat-markdown">
+                                                        <ReactMarkdown
+                                                            remarkPlugins={[remarkGfm]}
+                                                            components={{
+                                                                p: ({ ...props }) => <p style={{ margin: '0 0 6px 0' }} {...props} />,
+                                                                ul: ({ ...props }) => <ul style={{ margin: '4px 0', paddingLeft: '18px' }} {...props} />,
+                                                                ol: ({ ...props }) => <ol style={{ margin: '4px 0', paddingLeft: '18px' }} {...props} />,
+                                                                li: ({ ...props }) => <li style={{ margin: '2px 0' }} {...props} />,
+                                                                strong: ({ ...props }) => (
+                                                                    <strong
+                                                                        style={{
+                                                                            fontWeight: 700,
+                                                                            color: isSalesRep && !isPendingApproval ? '#FFFFFF' : '#E6B84D',
+                                                                        }}
+                                                                        {...props}
+                                                                    />
+                                                                ),
+                                                                code: ({ ...props }) => (
+                                                                    <code
+                                                                        style={{
+                                                                            background: 'rgba(0, 0, 0, 0.25)',
+                                                                            padding: '1px 5px',
+                                                                            borderRadius: '4px',
+                                                                            fontSize: '0.9em',
+                                                                        }}
+                                                                        {...props}
+                                                                    />
+                                                                ),
+                                                            }}
+                                                        >
+                                                            {String(message.content || '')}
+                                                        </ReactMarkdown>
+                                                    </div>
                                                 )}
 
                                                 {isPendingApproval && !isEditingDraft && (
@@ -1159,6 +1229,7 @@ function ConversationsPage() {
                 .spin { animation: lf-spin 1s linear infinite; }
                 .flex-row-reverse { flex-direction: row-reverse; }
                 .flex-row { flex-direction: row; }
+                .lf-chat-markdown > p:last-child { margin-bottom: 0 !important; }
             `}</style>
         </div>
     );

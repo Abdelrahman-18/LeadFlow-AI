@@ -1,13 +1,14 @@
-import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
 import { useAuth } from '../context/AuthContext';
 import leadflowService from '../services/leadflowService';
 import { getActiveOrganizationId } from '../utils/organization';
+import { stripMarkdown } from '../utils/stripMarkdown';
 import {
     MessageSquare, DollarSign, Target, CheckSquare,
     Activity, Zap, ArrowRight, Loader2, Calendar, ChevronDown,
-    AlertTriangle, AlertCircle, RefreshCw
+    AlertTriangle, AlertCircle, RefreshCw, Bot, UserCheck, Sparkles, CheckCircle
 } from 'lucide-react';
 
 // Design-system tokens (fallbacks match the dark palette in index.css)
@@ -29,103 +30,87 @@ const formatEGP = (amount) => {
     })}`;
 };
 
-// Mock / Baseline timestamped dataset (hoursAgo relative to current time)
-// Ensures "24H", "7D", "30D", and "All Time" always have realistic time-bucketed data
-const MOCK_ORDERS_DATA = [
-    { id: 'ord-1', customer: 'Yasmine Adel', item: 'Classic Denim Jacket + Sweater', amount: 4098, hoursAgo: 3, status: 'CONFIRMED' },
-    { id: 'ord-2', customer: 'Hossam Badr', item: 'Linen Blazer', amount: 3299, hoursAgo: 9, status: 'PROCESSING' },
-    { id: 'ord-3', customer: 'Mariam Wadie', item: 'Cashmere Blend Scarf', amount: 1798, hoursAgo: 18, status: 'DELIVERED' },
-    { id: 'ord-4', customer: 'Karim Naguib', item: 'Leather Chelsea Boots', amount: 4299, hoursAgo: 42, status: 'DELIVERED' },
-    { id: 'ord-5', customer: 'Dina El-Shafei', item: 'Silk Evening Dress', amount: 5499, hoursAgo: 84, status: 'DELIVERED' },
-    { id: 'ord-6', customer: 'Amr Khaled', item: 'Tailored Trousers + Oxford Shirt', amount: 2898, hoursAgo: 130, status: 'SHIPPED' },
-    { id: 'ord-7', customer: 'Nourhan Tarek', item: 'Leather Crossbody Bag', amount: 3499, hoursAgo: 240, status: 'DELIVERED' },
-    { id: 'ord-8', customer: 'Omar Farouk', item: 'Merino Wool Sweater (x2)', amount: 4398, hoursAgo: 380, status: 'DELIVERED' },
-    { id: 'ord-9', customer: 'Salma Hassan', item: 'Silk Tie Collection + Blazer', amount: 4698, hoursAgo: 540, status: 'DELIVERED' },
-    { id: 'ord-10', customer: 'Tarek Mansour', item: 'Executive Capsule Wardrobe', amount: 8950, hoursAgo: 1100, status: 'DELIVERED' },
-    { id: 'ord-11', customer: 'Layla Fouad', item: 'Evening Gown + Accessories', amount: 7390, hoursAgo: 1650, status: 'DELIVERED' },
-];
-
-const MOCK_CONVERSATIONS_DATA = [
-    { id: 'conv-1', customerName: 'Yasmine Adel', channel: 'INSTAGRAM', status: 'ACTIVE', message: 'Confirmed size M in light wash denim jacket', hoursAgo: 2 },
-    { id: 'conv-2', customerName: 'Hossam Badr', channel: 'MESSENGER', status: 'ACTIVE', message: 'Requested 15% bundle discount on wedding outfit', hoursAgo: 6 },
-    { id: 'conv-3', customerName: 'Karim Naguib', channel: 'WHATSAPP', status: 'ACTIVE', message: 'Inquired about Brown Chelsea Boots availability', hoursAgo: 30 },
-    { id: 'conv-4', customerName: 'Dina El-Shafei', channel: 'MESSENGER', status: 'RESOLVED', message: 'Order #1004 delivered and confirmed', hoursAgo: 72 },
-    { id: 'conv-5', customerName: 'Amr Khaled', channel: 'INSTAGRAM', status: 'RESOLVED', message: 'Asked about return policy for tailored trousers', hoursAgo: 140 },
-    { id: 'conv-6', customerName: 'Nourhan Tarek', channel: 'MESSENGER', status: 'RESOLVED', message: 'Completed checkout via AI payment link', hoursAgo: 260 },
-    { id: 'conv-7', customerName: 'Omar Farouk', channel: 'WHATSAPP', status: 'RESOLVED', message: 'Product care inquiry for Merino Wool', hoursAgo: 490 },
-    { id: 'conv-8', customerName: 'Salma Hassan', channel: 'INSTAGRAM', status: 'RESOLVED', message: 'VIP styling session scheduled', hoursAgo: 980 },
-];
-
-const MOCK_OPPORTUNITIES_DATA = [
-    { id: 'opp-1', title: 'Yasmine Adel — Denim + Sweater Bundle', potentialRevenue: 4098, status: 'WON', hoursAgo: 4 },
-    { id: 'opp-2', title: 'Hossam Badr — Wedding Outfit Package', potentialRevenue: 4297, status: 'OPEN', hoursAgo: 12 },
-    { id: 'opp-3', title: 'Karim Naguib — Chelsea Boots Add-on', potentialRevenue: 4299, status: 'IN_PROGRESS', hoursAgo: 48 },
-    { id: 'opp-4', title: 'Dina El-Shafei — Silk Evening Collection', potentialRevenue: 5499, status: 'WON', hoursAgo: 110 },
-    { id: 'opp-5', title: 'Nourhan Tarek — Luxury Bag & Scarf', potentialRevenue: 4398, status: 'WON', hoursAgo: 310 },
-    { id: 'opp-6', title: 'Omar Farouk — Winter Knitwear Bundle', potentialRevenue: 6597, status: 'OPEN', hoursAgo: 520 },
-    { id: 'opp-7', title: 'Tarek Mansour — Corporate Bulk Order', potentialRevenue: 12400, status: 'WON', hoursAgo: 1200 },
-];
-
 /**
- * Filtering function that dynamically recalculates dashboard metrics
- * based on the selected `timeRange` ("24H", "7D", "30D", "All Time").
+ * Returns sender role pill metadata and avatar styling for Recent Activity rows.
  */
-function filterDashboardDataByTimeRange(timeRange, liveSupabaseData) {
-    const maxHoursMap = {
-        '24H': 24,
-        '7D': 24 * 7,
-        '30D': 24 * 30,
-        'All Time': Infinity,
-    };
-    const maxHours = maxHoursMap[timeRange] ?? Infinity;
+function getSenderRoleMeta(rawSender) {
+    const sender = String(rawSender || 'CUSTOMER').toUpperCase().trim();
 
-    // Filter records within the time window
-    const filteredOrders = MOCK_ORDERS_DATA.filter(o => o.hoursAgo <= maxHours);
-    const filteredConversations = MOCK_CONVERSATIONS_DATA.filter(c => c.hoursAgo <= maxHours);
-    const filteredOpportunities = MOCK_OPPORTUNITIES_DATA.filter(op => op.hoursAgo <= maxHours);
+    if (sender === 'AI' || sender === 'BOT' || sender === 'AI_ASSISTANT') {
+        return {
+            key: 'AI',
+            label: 'AI Agent',
+            pillBg: 'rgba(128, 91, 231, 0.16)',
+            pillBorder: '1px solid rgba(128, 91, 231, 0.38)',
+            pillColor: '#B89FF8',
+            avatarBg: 'rgba(128, 91, 231, 0.18)',
+            avatarBorder: '1px solid rgba(128, 91, 231, 0.42)',
+            avatarColor: '#A78BFA',
+            Icon: Bot,
+        };
+    }
 
-    // Incorporate live Supabase totals into "All Time" (or filtered window)
-    const totalSales = filteredOrders.reduce((sum, ord) => sum + ord.amount, 0);
-    const ordersCount = filteredOrders.length;
-    const averageOrderValue = ordersCount > 0 ? Math.round(totalSales / ordersCount) : 0;
+    if (sender === 'HUMAN' || sender === 'SALES_REP' || sender === 'MANAGER' || sender === 'AGENT') {
+        return {
+            key: 'HUMAN',
+            label: 'Manager',
+            pillBg: 'rgba(16, 185, 129, 0.14)',
+            pillBorder: '1px solid rgba(16, 185, 129, 0.36)',
+            pillColor: '#34D399',
+            avatarBg: 'rgba(16, 185, 129, 0.15)',
+            avatarBorder: '1px solid rgba(16, 185, 129, 0.38)',
+            avatarColor: '#34D399',
+            Icon: UserCheck,
+        };
+    }
 
-    const pipelineRevenue = timeRange === 'All Time' && liveSupabaseData?.pipelineRevenue > 0
-        ? liveSupabaseData.pipelineRevenue
-        : filteredOpportunities.reduce((sum, op) => sum + op.potentialRevenue, 0);
-
-    const totalConversations = timeRange === 'All Time' && liveSupabaseData?.totalConversations > 0
-        ? liveSupabaseData.totalConversations
-        : filteredConversations.length;
-
-    const wonOpportunities = filteredOpportunities.filter(op => op.status === 'WON').length;
-    const winRate = filteredOpportunities.length > 0
-        ? Math.round((wonOpportunities / filteredOpportunities.length) * 100)
-        : (liveSupabaseData?.winRate ?? 0);
-
-    const pendingApprovals = timeRange === '24H'
-        ? 1
-        : timeRange === '7D'
-            ? 2
-            : timeRange === '30D'
-                ? 3
-                : (liveSupabaseData?.pendingApprovals || 4);
-
-    const recentActivity = filteredConversations.map(c => ({
-        id: c.id,
-        customerName: c.customerName,
-        message: `${c.message} • ${c.channel}`,
-        time: new Date(Date.now() - c.hoursAgo * 3600 * 1000).toISOString(),
-    }));
+    if (sender === 'SYSTEM') {
+        return {
+            key: 'SYSTEM',
+            label: 'System',
+            pillBg: 'rgba(148, 163, 184, 0.14)',
+            pillBorder: '1px solid rgba(148, 163, 184, 0.3)',
+            pillColor: '#CBD5E1',
+            avatarBg: 'rgba(148, 163, 184, 0.14)',
+            avatarBorder: '1px solid rgba(148, 163, 184, 0.3)',
+            avatarColor: '#CBD5E1',
+            Icon: Sparkles,
+        };
+    }
 
     return {
-        totalSales,
-        ordersCount,
-        averageOrderValue,
-        totalConversations,
-        pipelineRevenue,
-        winRate,
-        pendingApprovals,
-        recentActivity,
+        key: 'CUSTOMER',
+        label: 'Customer',
+        pillBg: 'rgba(56, 189, 248, 0.12)',
+        pillBorder: '1px solid rgba(56, 189, 248, 0.3)',
+        pillColor: '#7DD3FC',
+        avatarBg: 'rgba(56, 189, 248, 0.14)',
+        avatarBorder: '1px solid rgba(56, 189, 248, 0.32)',
+        avatarColor: '#7DD3FC',
+        Icon: null,
+    };
+}
+
+function mapActionToAlertCard(act) {
+    const risk = String(act.riskLevel || 'LOW').toUpperCase();
+    const isHigh = risk === 'HIGH' || risk === 'CRITICAL';
+    const isMedium = risk === 'MEDIUM';
+    const rawText = act.summary || act.title || `${act.actionType} (${act.status})`;
+
+    return {
+        id: act.id,
+        title: act.title ? stripMarkdown(act.title) : null,
+        text: stripMarkdown(rawText),
+        actionText: act.status === 'PENDING' ? 'Review Approval' : 'View Inbox',
+        path: act.status === 'PENDING' ? '/approvals' : '/conversations',
+        icon: isHigh ? AlertCircle : isMedium ? AlertTriangle : Zap,
+        iconColor: isHigh ? '#EF4444' : isMedium ? ACCENT_YELLOW : '#10B981',
+        dotColor: isHigh ? '#EF4444' : isMedium ? ACCENT_YELLOW : '#10B981',
+        bgIcon: isHigh
+            ? 'rgba(239, 68, 68, 0.14)'
+            : isMedium
+                ? 'rgba(230, 184, 77, 0.14)'
+                : 'rgba(16, 185, 129, 0.14)',
     };
 }
 
@@ -135,21 +120,24 @@ function HomePage() {
     const orgId = getActiveOrganizationId(authUser);
 
     const [user, setUser] = useState(null);
-    const [dashboard, setDashboard] = useState(null);
+    const [metrics, setMetrics] = useState({
+        totalConversations: 0,
+        ordersCount: 0,
+        totalSales: 0,
+        averageOrderValue: 0,
+        pipelineRevenue: 0,
+        winRate: 0,
+        pendingApprovals: 0,
+    });
+    const [recentActivity, setRecentActivity] = useState([]);
     const [liveAlerts, setLiveAlerts] = useState([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
     const [timeRange, setTimeRange] = useState('All Time');
     const [isTimeMenuOpen, setIsTimeMenuOpen] = useState(false);
-    const dropdownRef = useRef(null);
 
-    // Live Supabase baseline states
-    const [supabaseMetrics, setSupabaseMetrics] = useState({
-        totalConversations: 0,
-        pipelineRevenue: 0,
-        winRate: 0,
-        pendingApprovals: 0,
-    });
+    const dropdownRef = useRef(null);
+    const orgConvIdsRef = useRef(new Set());
 
     // Close custom dropdown when clicking outside
     useEffect(() => {
@@ -162,96 +150,11 @@ function HomePage() {
         return () => document.removeEventListener('mousedown', handleClickOutside);
     }, []);
 
-    // Fetch live metrics & AI actions from Supabase database scoped to active org
-    const fetchDashboardData = useCallback(async ({ silent = false } = {}) => {
-        if (!silent) setLoading(true);
-        setError(null);
-
-        try {
-            const [convRes, oppRes, appRes, actionsRes] = await Promise.all([
-                supabase
-                    .from('conversations')
-                    .select('*', { count: 'exact', head: true })
-                    .eq('organizationId', orgId),
-                supabase
-                    .from('revenue_opportunities')
-                    .select('potentialRevenue, status')
-                    .eq('organizationId', orgId),
-                supabase
-                    .from('approvals')
-                    .select('*', { count: 'exact', head: true })
-                    .eq('organizationId', orgId)
-                    .eq('status', 'PENDING'),
-                supabase
-                    .from('ai_actions')
-                    .select('id, actionType, riskLevel, status, title, summary, createdAt')
-                    .eq('organizationId', orgId)
-                    .order('createdAt', { ascending: false })
-                    .limit(5),
-            ]);
-
-            if (convRes.error) throw convRes.error;
-            if (oppRes.error) throw oppRes.error;
-            if (appRes.error) throw appRes.error;
-
-            const convCount = convRes.count ?? 0;
-            const opportunities = oppRes.data || [];
-            const revenueSum = opportunities.reduce(
-                (sum, opp) => sum + (Number(opp.potentialRevenue) || 0),
-                0
-            );
-
-            const wonCount = opportunities.filter((opp) => {
-                const status = (opp.status || '').toUpperCase();
-                return status === 'WON' || status === 'CLOSED_WON';
-            }).length;
-            const calculatedWinRate = opportunities.length > 0
-                ? Math.round((wonCount / opportunities.length) * 100)
-                : 0;
-
-            const pendingCount = appRes.count ?? 0;
-
-            setSupabaseMetrics({
-                totalConversations: convCount,
-                pipelineRevenue: revenueSum,
-                winRate: calculatedWinRate,
-                pendingApprovals: pendingCount,
-            });
-
-            if (actionsRes?.data?.length) {
-                setLiveAlerts(
-                    actionsRes.data.map((act) => {
-                        const risk = String(act.riskLevel || 'LOW').toUpperCase();
-                        const isHigh = risk === 'HIGH';
-                        const isMedium = risk === 'MEDIUM';
-                        return {
-                            id: act.id,
-                            text: act.summary || act.title || `${act.actionType} (${act.status})`,
-                            actionText: act.status === 'PENDING' ? 'Review Approval' : 'View Inbox',
-                            path: act.status === 'PENDING' ? '/approvals' : '/conversations',
-                            icon: isHigh ? AlertCircle : isMedium ? AlertTriangle : Zap,
-                            iconColor: isHigh ? '#EF4444' : isMedium ? ACCENT_YELLOW : '#10B981',
-                            dotColor: isHigh ? '#EF4444' : isMedium ? ACCENT_YELLOW : '#10B981',
-                            bgIcon: isHigh
-                                ? 'rgba(239, 68, 68, 0.12)'
-                                : isMedium
-                                    ? 'rgba(230, 184, 77, 0.12)'
-                                    : 'rgba(16, 185, 129, 0.12)',
-                        };
-                    })
-                );
-            } else {
-                setLiveAlerts([]);
-            }
-        } catch (err) {
-            console.error('Error fetching Supabase metrics:', err);
-            setError(err.message || 'Failed to connect to Supabase database. Using cached dashboard dataset.');
-        } finally {
-            if (!silent) setLoading(false);
-        }
-    }, [orgId]);
-
     useEffect(() => {
+        if (authUser) {
+            setUser(authUser);
+            return;
+        }
         const userData = localStorage.getItem('user');
         if (userData) {
             try {
@@ -260,34 +163,116 @@ function HomePage() {
                 console.error('Error parsing user data:', e);
             }
         }
+    }, [authUser]);
 
-        fetchDashboardData();
+    // Fetch org-scoped + timeframe-scoped dashboard metrics, activity, and AI alerts
+    const fetchDashboardData = useCallback(async ({ silent = false } = {}) => {
+        if (!silent) setLoading(true);
+        setError(null);
 
-        leadflowService.getDashboard()
-            .then((data) => {
-                if (data?.recentActivity?.length) {
-                    setDashboard((prev) => ({ ...prev, recentActivity: data.recentActivity }));
-                }
-            })
-            .catch(() => {
-                // Ignore if backend server is offline
+        try {
+            const data = await leadflowService.getDashboard({ timeRange });
+            const m = data?.metrics || {};
+
+            setMetrics({
+                totalConversations: Number(m.totalConversations) || 0,
+                ordersCount: Number(m.ordersCount) || 0,
+                totalSales: Number(m.totalSales ?? m.totalRevenue) || 0,
+                averageOrderValue: Number(m.averageOrderValue) || 0,
+                pipelineRevenue: Number(m.pipelineRevenue ?? m.potentialRevenue) || 0,
+                winRate: Number(m.winRate) || 0,
+                pendingApprovals: Number(m.pendingApprovals) || 0,
             });
+
+            const activityList = Array.isArray(data?.recentActivity)
+                ? data.recentActivity.map((item) => ({
+                    ...item,
+                    senderType: item.senderType || item.type || 'CUSTOMER',
+                }))
+                : [];
+            setRecentActivity(activityList);
+
+            // Track org conversation IDs for Realtime message filtering
+            activityList.forEach((item) => {
+                if (item.conversationId) orgConvIdsRef.current.add(item.conversationId);
+            });
+
+            if (Array.isArray(data?.alerts)) {
+                setLiveAlerts(data.alerts.map(mapActionToAlertCard));
+            } else {
+                const rawRange = String(timeRange || 'All Time').trim().toUpperCase();
+                const sinceIso =
+                    rawRange === '24H'
+                        ? new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
+                        : rawRange === '7D'
+                            ? new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString()
+                            : rawRange === '30D'
+                                ? new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString()
+                                : null;
+
+                let actQuery = supabase
+                    .from('ai_actions')
+                    .select('id, actionType, riskLevel, status, title, summary, createdAt')
+                    .eq('organizationId', orgId)
+                    .order('createdAt', { ascending: false })
+                    .limit(5);
+
+                if (sinceIso) {
+                    actQuery = actQuery.gte('createdAt', sinceIso);
+                }
+
+                const { data: actionsData } = await actQuery;
+                setLiveAlerts((actionsData || []).map(mapActionToAlertCard));
+            }
+        } catch (err) {
+            console.error('Error fetching dashboard metrics:', err);
+            setError(err?.response?.data?.error || err?.message || 'Failed to load live dashboard metrics.');
+        } finally {
+            if (!silent) setLoading(false);
+        }
+    }, [orgId, timeRange]);
+
+    useEffect(() => {
+        fetchDashboardData();
     }, [fetchDashboardData]);
 
-    // Realtime dashboard updates for conversations, leads, ai_actions, and approvals
+    // Realtime dashboard updates for org-scoped tables + messages (preserving senderType)
     useEffect(() => {
         if (!orgId) return;
+
+        supabase
+            .from('conversations')
+            .select('id')
+            .eq('organizationId', orgId)
+            .then(({ data }) => {
+                if (data) {
+                    orgConvIdsRef.current = new Set(data.map((c) => c.id));
+                }
+            });
 
         const channel = supabase
             .channel(`home-live-${orgId}`)
             .on(
                 'postgres_changes',
                 { event: '*', schema: 'public', table: 'conversations', filter: `organizationId=eq.${orgId}` },
-                () => fetchDashboardData({ silent: true })
+                (payload) => {
+                    if (payload.new?.id) orgConvIdsRef.current.add(payload.new.id);
+                    fetchDashboardData({ silent: true });
+                }
             )
             .on(
                 'postgres_changes',
                 { event: '*', schema: 'public', table: 'leads', filter: `organizationId=eq.${orgId}` },
+                () => fetchDashboardData({ silent: true })
+            )
+            .on(
+                'postgres_changes',
+                { event: '*', schema: 'public', table: 'orders', filter: `organizationId=eq.${orgId}` },
+                () => fetchDashboardData({ silent: true })
+            )
+            .on(
+                'postgres_changes',
+                { event: '*', schema: 'public', table: 'revenue_opportunities', filter: `organizationId=eq.${orgId}` },
                 () => fetchDashboardData({ silent: true })
             )
             .on(
@@ -300,6 +285,16 @@ function HomePage() {
                 { event: '*', schema: 'public', table: 'approvals', filter: `organizationId=eq.${orgId}` },
                 () => fetchDashboardData({ silent: true })
             )
+            .on(
+                'postgres_changes',
+                { event: '*', schema: 'public', table: 'messages' },
+                (payload) => {
+                    const convId = payload.new?.conversationId || payload.old?.conversationId;
+                    if (!convId || orgConvIdsRef.current.has(convId)) {
+                        fetchDashboardData({ silent: true });
+                    }
+                }
+            )
             .subscribe();
 
         return () => {
@@ -307,73 +302,38 @@ function HomePage() {
         };
     }, [orgId, fetchDashboardData]);
 
-    // Dynamically recalculate metrics whenever `timeRange` or `supabaseMetrics` changes
-    const filteredData = useMemo(
-        () => filterDashboardDataByTimeRange(timeRange, supabaseMetrics),
-        [timeRange, supabaseMetrics]
-    );
-
-    const displayedActivity =
-        dashboard?.recentActivity?.length > 0
-            ? dashboard.recentActivity
-            : filteredData.recentActivity;
-
-    // Interactive 4-card metric grid configuration bound to filteredData
+    // Interactive 4-card metric grid strictly bound to live org-scoped data
     const metricCards = [
         {
             label: 'Total Conversations',
-            value: filteredData.totalConversations.toLocaleString(),
-            subLabel: `${filteredData.ordersCount} orders in ${timeRange}`,
+            value: metrics.totalConversations.toLocaleString(),
+            subLabel: `${metrics.ordersCount} ${metrics.ordersCount === 1 ? 'order' : 'orders'} in ${timeRange}`,
             icon: MessageSquare,
             path: '/conversations',
         },
         {
             label: 'Pipeline Revenue',
-            value: formatEGP(filteredData.pipelineRevenue),
-            subLabel: `Sales: ${formatEGP(filteredData.totalSales)}`,
+            value: formatEGP(metrics.pipelineRevenue),
+            subLabel: `Sales: ${formatEGP(metrics.totalSales)}`,
             icon: DollarSign,
             path: '/opportunities',
         },
         {
             label: 'Avg. Win Rate',
-            value: `${filteredData.winRate}%`,
-            subLabel: `AOV: ${formatEGP(filteredData.averageOrderValue)}`,
+            value: `${metrics.winRate}%`,
+            subLabel: `AOV: ${formatEGP(metrics.averageOrderValue)}`,
             icon: Target,
             path: '/analytics',
         },
         {
             label: 'Pending Approvals',
-            value: String(filteredData.pendingApprovals),
-            trend: 'Action needed',
+            value: String(metrics.pendingApprovals),
+            trend: metrics.pendingApprovals > 0 ? 'Action needed' : null,
+            subLabel: metrics.pendingApprovals === 0 ? 'All caught up' : 'Awaiting review',
             icon: CheckSquare,
             path: '/approvals',
         },
     ];
-
-    // AI Insights & Alerts Feed (prefers live Supabase ai_actions)
-    const fallbackAlerts = [
-        {
-            id: 'alert-1',
-            text: "High closing intent detected in recent qualified conversations.",
-            actionText: 'Review Transcript',
-            path: '/conversations',
-            icon: Zap,
-            iconColor: '#10B981',
-            dotColor: '#10B981',
-            bgIcon: 'rgba(16, 185, 129, 0.12)',
-        },
-        {
-            id: 'alert-2',
-            text: 'Monitor active AI threads and approve any pending outbound drafts.',
-            actionText: 'Review Approvals',
-            path: '/approvals',
-            icon: AlertTriangle,
-            iconColor: ACCENT_YELLOW,
-            dotColor: ACCENT_YELLOW,
-            bgIcon: 'rgba(230, 184, 77, 0.12)',
-        },
-    ];
-    const alertsFeed = liveAlerts.length > 0 ? liveAlerts : fallbackAlerts;
 
     return (
         <div style={{ padding: '24px 32px', maxWidth: '1200px', margin: '0 auto' }}>
@@ -396,7 +356,7 @@ function HomePage() {
                     <button
                         type="button"
                         className="lf-time-filter-btn"
-                        onClick={() => setIsTimeMenuOpen(prev => !prev)}
+                        onClick={() => setIsTimeMenuOpen((prev) => !prev)}
                         aria-haspopup="listbox"
                         aria-expanded={isTimeMenuOpen}
                     >
@@ -454,7 +414,7 @@ function HomePage() {
                             </div>
                             <button
                                 type="button"
-                                onClick={fetchDashboardData}
+                                onClick={() => fetchDashboardData()}
                                 className="lf-retry-btn"
                             >
                                 <RefreshCw size={13} />
@@ -513,42 +473,100 @@ function HomePage() {
                                     Recent Activity
                                 </h3>
                             </div>
-                            {displayedActivity?.length > 0 ? (
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                                    {displayedActivity.slice(0, 5).map((activity, idx) => (
-                                        <div key={activity.id || idx} style={{
-                                            display: 'flex', gap: '10px', alignItems: 'flex-start',
-                                            padding: '10px 12px', borderRadius: '8px',
-                                            background: 'transparent',
-                                            cursor: 'pointer', transition: 'background 0.15s'
-                                        }}
-                                            onClick={() => navigate('/conversations')}
-                                            onMouseEnter={(e) => e.currentTarget.style.background = 'var(--bg-hover)'}
-                                            onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
-                                        >
-                                            <div style={{
-                                                width: '30px', height: '30px', borderRadius: '8px', minWidth: '30px',
-                                                background: activity.avatarUrl
-                                                    ? `url(${activity.avatarUrl}) center/cover`
-                                                    : 'var(--brand-gradient, #805BE7)',
-                                                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                                color: '#fff', fontWeight: 700, fontSize: '11px'
-                                            }}>
-                                                {!activity.avatarUrl && (activity.customerName?.charAt(0) || '?')}
-                                            </div>
-                                            <div style={{ flex: 1, minWidth: 0 }}>
-                                                <div style={{ fontSize: '12px', fontWeight: 600, color: TEXT_PRIMARY, marginBottom: '2px' }}>
-                                                    {activity.customerName || 'Unknown'}
+                            {recentActivity?.length > 0 ? (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                    {recentActivity.slice(0, 5).map((activity, idx) => {
+                                        const roleMeta = getSenderRoleMeta(activity.senderType || activity.type);
+                                        const RoleAvatarIcon = roleMeta.Icon;
+                                        const cleanPreview = stripMarkdown(activity.message || '');
+                                        const showCustomerAvatarImg = roleMeta.key === 'CUSTOMER' && Boolean(activity.avatarUrl);
+
+                                        return (
+                                            <div
+                                                key={activity.id || idx}
+                                                className="lf-activity-row"
+                                                onClick={() => navigate('/conversations')}
+                                            >
+                                                <div
+                                                    style={{
+                                                        width: '32px',
+                                                        height: '32px',
+                                                        borderRadius: '9px',
+                                                        minWidth: '32px',
+                                                        background: showCustomerAvatarImg
+                                                            ? `url(${activity.avatarUrl}) center/cover`
+                                                            : roleMeta.avatarBg,
+                                                        border: roleMeta.avatarBorder,
+                                                        display: 'flex',
+                                                        alignItems: 'center',
+                                                        justifyContent: 'center',
+                                                        color: roleMeta.avatarColor,
+                                                        fontWeight: 700,
+                                                        fontSize: '12px',
+                                                        marginTop: '1px',
+                                                    }}
+                                                    title={`${activity.customerName || 'Contact'} (${roleMeta.label})`}
+                                                >
+                                                    {!showCustomerAvatarImg && (
+                                                        RoleAvatarIcon
+                                                            ? <RoleAvatarIcon size={15} />
+                                                            : (activity.customerName?.charAt(0)?.toUpperCase() || '?')
+                                                    )}
                                                 </div>
-                                                <div style={{ fontSize: '11px', color: TEXT_SECONDARY, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                                    {activity.message || ''}
+
+                                                <div style={{ flex: 1, minWidth: 0 }}>
+                                                    <div style={{
+                                                        display: 'flex',
+                                                        alignItems: 'center',
+                                                        gap: '7px',
+                                                        marginBottom: '3px',
+                                                        flexWrap: 'wrap'
+                                                    }}>
+                                                        <span style={{
+                                                            fontSize: '12.5px',
+                                                            fontWeight: 600,
+                                                            color: TEXT_PRIMARY,
+                                                            whiteSpace: 'nowrap',
+                                                            overflow: 'hidden',
+                                                            textOverflow: 'ellipsis',
+                                                            maxWidth: '180px'
+                                                        }}>
+                                                            {activity.customerName || 'Unknown'}
+                                                        </span>
+                                                        <span
+                                                            className="lf-sender-pill"
+                                                            style={{
+                                                                background: roleMeta.pillBg,
+                                                                border: roleMeta.pillBorder,
+                                                                color: roleMeta.pillColor,
+                                                            }}
+                                                        >
+                                                            {roleMeta.label}
+                                                        </span>
+                                                    </div>
+                                                    <div style={{
+                                                        fontSize: '12px',
+                                                        color: TEXT_SECONDARY,
+                                                        whiteSpace: 'nowrap',
+                                                        overflow: 'hidden',
+                                                        textOverflow: 'ellipsis',
+                                                        lineHeight: 1.4
+                                                    }}>
+                                                        {cleanPreview}
+                                                    </div>
                                                 </div>
+
+                                                <span style={{
+                                                    fontSize: '10.5px',
+                                                    color: TEXT_SECONDARY,
+                                                    whiteSpace: 'nowrap',
+                                                    marginTop: '2px'
+                                                }}>
+                                                    {activity.time ? new Date(activity.time).toLocaleDateString() : ''}
+                                                </span>
                                             </div>
-                                            <span style={{ fontSize: '10px', color: TEXT_SECONDARY, whiteSpace: 'nowrap' }}>
-                                                {activity.time ? new Date(activity.time).toLocaleDateString() : ''}
-                                            </span>
-                                        </div>
-                                    ))}
+                                        );
+                                    })}
                                 </div>
                             ) : (
                                 <div style={{ padding: '30px 0', textAlign: 'center', color: TEXT_SECONDARY, fontSize: '13px' }}>
@@ -582,32 +600,58 @@ function HomePage() {
                                 </span>
                             </div>
 
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                                {alertsFeed.map((alert) => {
-                                    const AlertIcon = alert.icon;
-                                    return (
-                                        <div key={alert.id} className="lf-alert-card">
-                                            <div className="lf-alert-body">
-                                                <div className="lf-alert-icon-wrap" style={{ background: alert.bgIcon }}>
-                                                    <span className="lf-alert-dot" style={{ backgroundColor: alert.dotColor }} />
-                                                    <AlertIcon size={14} style={{ color: alert.iconColor }} />
+                            {liveAlerts.length > 0 ? (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                                    {liveAlerts.map((alert) => {
+                                        const AlertIcon = alert.icon;
+                                        return (
+                                            <div key={alert.id} className="lf-alert-card">
+                                                <div className="lf-alert-body">
+                                                    <div className="lf-alert-icon-wrap" style={{ background: alert.bgIcon }}>
+                                                        <span className="lf-alert-dot" style={{ backgroundColor: alert.dotColor }} />
+                                                        <AlertIcon size={15} style={{ color: alert.iconColor }} />
+                                                    </div>
+                                                    <div className="lf-alert-copy">
+                                                        {alert.title && alert.title !== alert.text && (
+                                                            <div className="lf-alert-title">{alert.title}</div>
+                                                        )}
+                                                        <p className="lf-alert-text">
+                                                            {alert.text}
+                                                        </p>
+                                                    </div>
                                                 </div>
-                                                <p className="lf-alert-text">
-                                                    {alert.text}
-                                                </p>
+                                                <div className="lf-alert-footer">
+                                                    <button
+                                                        type="button"
+                                                        className="lf-alert-action-btn"
+                                                        onClick={() => navigate(alert.path)}
+                                                    >
+                                                        <span>{alert.actionText}</span>
+                                                        <ArrowRight size={13} />
+                                                    </button>
+                                                </div>
                                             </div>
-                                            <button
-                                                type="button"
-                                                className="lf-alert-action-btn"
-                                                onClick={() => navigate(alert.path)}
-                                            >
-                                                <span>{alert.actionText}</span>
-                                                <ArrowRight size={13} />
-                                            </button>
-                                        </div>
-                                    );
-                                })}
-                            </div>
+                                        );
+                                    })}
+                                </div>
+                            ) : (
+                                <div style={{
+                                    padding: '28px 16px',
+                                    borderRadius: '12px',
+                                    background: 'rgba(255, 255, 255, 0.02)',
+                                    border: `1px solid ${BORDER}`,
+                                    textAlign: 'center',
+                                    color: TEXT_SECONDARY,
+                                    fontSize: '13px',
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    alignItems: 'center',
+                                    gap: '8px'
+                                }}>
+                                    <CheckCircle size={22} style={{ color: '#10B981', opacity: 0.85 }} />
+                                    <span>No escalations or alerts in {timeRange}.</span>
+                                </div>
+                            )}
                         </div>
                     </div>
                 </>
@@ -813,40 +857,68 @@ function HomePage() {
                     display: grid;
                     grid-template-columns: 1fr 1fr;
                     gap: 20px;
+                    align-items: start;
                 }
 
-                /* Alerts Card Feed */
+                /* Recent Activity Rows & Sender Role Pills */
+                .lf-activity-row {
+                    display: flex;
+                    gap: 11px;
+                    align-items: flex-start;
+                    padding: 10px 12px;
+                    border-radius: 10px;
+                    background: transparent;
+                    cursor: pointer;
+                    transition: background 0.15s ease;
+                }
+                .lf-activity-row:hover {
+                    background: var(--bg-hover, #2A2C33);
+                }
+                .lf-sender-pill {
+                    display: inline-flex;
+                    align-items: center;
+                    padding: 1px 7px;
+                    border-radius: 999px;
+                    font-size: 10px;
+                    font-weight: 600;
+                    letter-spacing: 0.01em;
+                    line-height: 1.45;
+                    white-space: nowrap;
+                }
+
+                /* Vertical Stack Alerts Card Feed */
                 .lf-alert-card {
                     display: flex;
-                    align-items: center;
-                    justify-content: space-between;
-                    gap: 14px;
-                    padding: 13px 15px;
+                    flex-direction: column;
+                    align-items: stretch;
+                    gap: 12px;
+                    padding: 16px;
                     border-radius: 12px;
                     background: rgba(255, 255, 255, 0.02);
                     border: 1px solid ${BORDER};
                     transition: background-color 0.15s ease, border-color 0.15s ease;
                 }
                 .lf-alert-card:hover {
-                    background: var(--bg-hover);
+                    background: var(--bg-hover, #2A2C33);
                     border-color: rgba(128, 91, 231, 0.4);
                 }
                 .lf-alert-body {
                     display: flex;
-                    align-items: center;
+                    align-items: flex-start;
                     gap: 12px;
-                    flex: 1;
+                    width: 100%;
                     min-width: 0;
                 }
                 .lf-alert-icon-wrap {
-                    width: 30px;
-                    height: 30px;
-                    min-width: 30px;
-                    border-radius: 8px;
+                    width: 32px;
+                    height: 32px;
+                    min-width: 32px;
+                    border-radius: 9px;
                     display: flex;
                     align-items: center;
                     justify-content: center;
                     position: relative;
+                    margin-top: 1px;
                 }
                 .lf-alert-dot {
                     width: 6px;
@@ -856,22 +928,42 @@ function HomePage() {
                     top: -1px;
                     right: -1px;
                 }
+                .lf-alert-copy {
+                    flex: 1;
+                    min-width: 0;
+                }
+                .lf-alert-title {
+                    font-size: 13px;
+                    font-weight: 700;
+                    color: ${TEXT_PRIMARY};
+                    margin: 0 0 4px 0;
+                    line-height: 1.35;
+                }
                 .lf-alert-text {
                     margin: 0;
                     font-size: 13px;
                     font-weight: 500;
                     color: ${TEXT_PRIMARY};
-                    line-height: 1.4;
+                    opacity: 0.92;
+                    line-height: 1.48;
+                    word-break: break-word;
+                }
+                .lf-alert-footer {
+                    display: flex;
+                    align-items: center;
+                    justify-content: flex-end;
+                    width: 100%;
                 }
                 .lf-alert-action-btn {
                     display: inline-flex;
                     align-items: center;
+                    justify-content: center;
                     gap: 6px;
-                    padding: 6px 12px;
+                    padding: 8px 14px;
                     border-radius: 8px;
-                    border: 1px solid rgba(128, 91, 231, 0.35);
-                    background: rgba(128, 91, 231, 0.12);
-                    color: #9B7DF0;
+                    border: 1px solid rgba(128, 91, 231, 0.38);
+                    background: rgba(128, 91, 231, 0.14);
+                    color: #B89FF8;
                     font-size: 12px;
                     font-weight: 600;
                     white-space: nowrap;
@@ -895,16 +987,6 @@ function HomePage() {
                         grid-template-columns: 1fr;
                     }
                 }
-                @media (max-width: 768px) {
-                    .lf-alert-card {
-                        flex-direction: column;
-                        align-items: flex-start;
-                    }
-                    .lf-alert-action-btn {
-                        align-self: flex-end;
-                        margin-top: 4px;
-                    }
-                }
                 @media (max-width: 640px) {
                     .lf-header-row {
                         flex-direction: column;
@@ -912,6 +994,9 @@ function HomePage() {
                     }
                     .lf-metric-grid {
                         grid-template-columns: 1fr;
+                    }
+                    .lf-alert-action-btn {
+                        width: 100%;
                     }
                 }
             `}</style>

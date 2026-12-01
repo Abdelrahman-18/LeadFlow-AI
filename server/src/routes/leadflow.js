@@ -21,39 +21,110 @@ router.use(authMiddleware);
 const orgFilter = () => ({ organizationId: req.organizationId });
 
 
+// Parse optional timeframe filter ('24H', '7D', '30D', 'All Time') into a UTC cutoff Date
+function resolveTimeRangeCutoff(rawRange) {
+    const normalized = String(rawRange || 'All Time').trim().toUpperCase();
+    if (normalized === '24H') return new Date(Date.now() - 24 * 60 * 60 * 1000);
+    if (normalized === '7D') return new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+    if (normalized === '30D') return new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    return null;
+}
+
 // ============================================================================
 // DASHBOARD — Main Revenue Operations overview
 // ============================================================================
 router.get('/dashboard', async (req, res) => {
     try {
         const orgId = req.organizationId;
+        const sinceDate = resolveTimeRangeCutoff(req.query.timeRange);
+
+        const convTimeFilter = sinceDate ? { lastMessageAt: { gte: sinceDate } } : {};
+        const createdTimeFilter = sinceDate ? { createdAt: { gte: sinceDate } } : {};
+        const orderTimeFilter = sinceDate ? { orderDate: { gte: sinceDate } } : {};
 
         const [
             totalConversations,
             activeConversations,
             totalLeads,
+            convertedLeads,
             hotLeads,
-            totalOpportunities,
-            openOpportunities,
-            totalRevenue,
-            potentialRevenue,
-            pendingApprovals,
+            opportunities,
+            ordersAgg,
+            pendingApprovalsRows,
+            unlinkedPendingActions,
+            pendingDraftMessages,
             totalActions,
-            recentActivity,
-            inboxCount
+            recentAlerts,
+            recentActivity
         ] = await Promise.all([
-            prisma.conversation.count({ where: { organizationId: orgId } }),
-            prisma.conversation.count({ where: { organizationId: orgId, status: 'ACTIVE' } }),
-            prisma.lead.count({ where: { organizationId: orgId } }),
-            prisma.lead.count({ where: { organizationId: orgId, leadScore: { gte: 80 } } }),
-            prisma.revenueOpportunity.count({ where: { organizationId: orgId } }),
-            prisma.revenueOpportunity.count({ where: { organizationId: orgId, status: { in: ['OPEN', 'IN_PROGRESS'] } } }),
-            prisma.order.aggregate({ where: { organizationId: orgId }, _sum: { totalAmount: true } }),
-            prisma.revenueOpportunity.aggregate({ where: { organizationId: orgId, status: { in: ['OPEN', 'IN_PROGRESS'] } }, _sum: { potentialRevenue: true } }),
-            prisma.approval.count({ where: { organizationId: orgId, status: 'PENDING' } }),
-            prisma.aIAction.count({ where: { organizationId: orgId } }),
+            prisma.conversation.count({
+                where: { organizationId: orgId, ...convTimeFilter }
+            }),
+            prisma.conversation.count({
+                where: { organizationId: orgId, status: 'ACTIVE', ...convTimeFilter }
+            }),
+            prisma.lead.count({
+                where: { organizationId: orgId, ...createdTimeFilter }
+            }),
+            prisma.lead.count({
+                where: { organizationId: orgId, status: 'CONVERTED', ...createdTimeFilter }
+            }),
+            prisma.lead.count({
+                where: { organizationId: orgId, leadScore: { gte: 80 }, ...createdTimeFilter }
+            }),
+            prisma.revenueOpportunity.findMany({
+                where: { organizationId: orgId, ...createdTimeFilter },
+                select: { potentialRevenue: true, status: true }
+            }),
+            prisma.order.aggregate({
+                where: {
+                    organizationId: orgId,
+                    status: { notIn: ['CANCELLED', 'REFUNDED'] },
+                    ...orderTimeFilter
+                },
+                _sum: { totalAmount: true },
+                _count: { _all: true }
+            }),
+            prisma.approval.count({
+                where: { organizationId: orgId, status: 'PENDING', ...createdTimeFilter }
+            }),
+            prisma.aIAction.count({
+                where: {
+                    organizationId: orgId,
+                    status: 'PENDING',
+                    approval: { is: null },
+                    ...createdTimeFilter
+                }
+            }),
+            prisma.message.count({
+                where: {
+                    status: 'PENDING_APPROVAL',
+                    conversation: { organizationId: orgId },
+                    ...createdTimeFilter
+                }
+            }),
+            prisma.aIAction.count({
+                where: { organizationId: orgId, ...createdTimeFilter }
+            }),
+            prisma.aIAction.findMany({
+                where: { organizationId: orgId, ...createdTimeFilter },
+                orderBy: { createdAt: 'desc' },
+                take: 5,
+                select: {
+                    id: true,
+                    actionType: true,
+                    riskLevel: true,
+                    status: true,
+                    title: true,
+                    summary: true,
+                    createdAt: true
+                }
+            }),
             prisma.message.findMany({
-                where: { conversation: { organizationId: orgId } },
+                where: {
+                    conversation: { organizationId: orgId },
+                    ...createdTimeFilter
+                },
                 orderBy: { createdAt: 'desc' },
                 take: 10,
                 include: {
@@ -63,9 +134,30 @@ router.get('/dashboard', async (req, res) => {
                         }
                     }
                 }
-            }),
-            prisma.conversation.count({ where: { organizationId: orgId, status: 'ACTIVE' } })
+            })
         ]);
+
+        const totalOpportunities = opportunities.length;
+        const openOpportunities = opportunities.filter((opp) =>
+            ['OPEN', 'IN_PROGRESS'].includes(String(opp.status || '').toUpperCase())
+        ).length;
+        const wonOpportunities = opportunities.filter((opp) =>
+            ['WON', 'CLOSED_WON'].includes(String(opp.status || '').toUpperCase())
+        ).length;
+        const pipelineRevenue = opportunities.reduce(
+            (sum, opp) => sum + (Number(opp.potentialRevenue) || 0),
+            0
+        );
+        const winRate = totalOpportunities > 0
+            ? Math.round((wonOpportunities / totalOpportunities) * 100)
+            : totalLeads > 0
+                ? Math.round((convertedLeads / totalLeads) * 100)
+                : 0;
+
+        const ordersCount = ordersAgg._count?._all || 0;
+        const totalSales = ordersAgg._sum?.totalAmount || 0;
+        const averageOrderValue = ordersCount > 0 ? Math.round(totalSales / ordersCount) : 0;
+        const pendingApprovals = pendingApprovalsRows + unlinkedPendingActions + pendingDraftMessages;
 
         res.json({
             metrics: {
@@ -75,18 +167,25 @@ router.get('/dashboard', async (req, res) => {
                 hotLeads,
                 totalOpportunities,
                 openOpportunities,
-                totalRevenue: totalRevenue._sum?.totalAmount || 0,
-                potentialRevenue: potentialRevenue._sum?.potentialRevenue || 0,
+                ordersCount,
+                totalSales,
+                totalRevenue: totalSales,
+                averageOrderValue,
+                pipelineRevenue,
+                potentialRevenue: pipelineRevenue,
+                winRate,
                 pendingApprovals,
                 totalActions,
-                inboxCount
+                inboxCount: activeConversations
             },
-            recentActivity: recentActivity.map(msg => ({
+            alerts: recentAlerts,
+            recentActivity: recentActivity.map((msg) => ({
                 id: msg.id,
                 customerName: msg.conversation?.customer?.name || 'Unknown',
-                avatarUrl: msg.conversation?.customer?.avatarUrl,
-                message: msg.content.substring(0, 120),
+                avatarUrl: msg.conversation?.customer?.avatarUrl || null,
+                message: (msg.content || '').substring(0, 240),
                 time: msg.createdAt,
+                senderType: msg.sender,
                 type: msg.sender,
                 conversationId: msg.conversationId
             }))
@@ -185,6 +284,11 @@ router.get('/conversations', async (req, res) => {
                     customer: { select: { id: true, name: true, avatarUrl: true, channel: true } },
                     assignedUser: { select: { id: true, displayName: true } },
                     lead: { select: { leadScore: true, buyingIntent: true, potentialRevenue: true } },
+                    messages: {
+                        take: 1,
+                        orderBy: { createdAt: 'desc' },
+                        select: { id: true, content: true, sender: true, createdAt: true }
+                    },
                     _count: { select: { messages: true } }
                 }
             }),
@@ -581,16 +685,25 @@ router.get('/ai-actions', async (req, res) => {
 router.get('/approvals', async (req, res) => {
     try {
         const { page = 1, limit = 20, status } = req.query;
-        const where = { organizationId: req.organizationId };
+        const orgId = req.organizationId;
+        const where = { organizationId: orgId };
 
         if (status) where.status = status;
 
-        const skip = (parseInt(page) - 1) * parseInt(limit);
-        const [items, total] = await Promise.all([
+        const actionStatusFilter =
+            !status
+                ? { OR: [{ requiresApproval: true }, { status: 'PENDING' }] }
+                : status === 'PENDING'
+                    ? { status: 'PENDING' }
+                    : status === 'APPROVED'
+                        ? { status: 'APPROVED', requiresApproval: true }
+                        : status === 'REJECTED'
+                            ? { status: 'REJECTED' }
+                            : { id: '__none__' };
+
+        const [approvalRows, unlinkedActions] = await Promise.all([
             prisma.approval.findMany({
                 where,
-                skip,
-                take: parseInt(limit),
                 orderBy: { createdAt: 'desc' },
                 include: {
                     aiAction: {
@@ -603,10 +716,51 @@ router.get('/approvals', async (req, res) => {
                     approver: { select: { id: true, displayName: true } }
                 }
             }),
-            prisma.approval.count({ where })
+            prisma.aIAction.findMany({
+                where: {
+                    organizationId: orgId,
+                    approval: { is: null },
+                    ...actionStatusFilter
+                },
+                orderBy: { createdAt: 'desc' },
+                include: {
+                    conversation: {
+                        include: { customer: { select: { id: true, name: true } } }
+                    }
+                }
+            })
         ]);
 
-        res.json({ items, total, page: parseInt(page), totalPages: Math.ceil(total / parseInt(limit)) });
+        const mappedStandaloneActions = unlinkedActions.map((act) => ({
+            id: act.id,
+            organizationId: act.organizationId,
+            aiActionId: act.id,
+            status: act.status === 'EXECUTED' ? 'APPROVED' : act.status === 'FAILED' ? 'REJECTED' : act.status,
+            reason: act.summary || act.title || null,
+            createdAt: act.createdAt,
+            resolvedAt: act.executedAt || null,
+            approver: null,
+            aiAction: {
+                ...act,
+                description: act.summary || act.title || act.actionType
+            }
+        }));
+
+        const merged = [...approvalRows, ...mappedStandaloneActions].sort(
+            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        );
+
+        const pageNum = parseInt(page);
+        const limitNum = parseInt(limit);
+        const skip = (pageNum - 1) * limitNum;
+        const pagedItems = merged.slice(skip, skip + limitNum);
+
+        res.json({
+            items: pagedItems,
+            total: merged.length,
+            page: pageNum,
+            totalPages: Math.ceil(merged.length / limitNum)
+        });
     } catch (error) {
         console.error('[LeadFlow Approvals] Error:', error);
         res.status(500).json({ error: 'Failed to fetch approvals' });
@@ -653,18 +807,38 @@ router.put('/approvals/:id', async (req, res) => {
             return res.status(400).json({ error: 'Invalid status. Use APPROVED, REJECTED, or CANCELLED' });
         }
 
-        // Get the approval
-        const approval = await prisma.approval.findFirst({
+        // Look up either an explicit Approval row or a standalone pending AIAction row
+        let approval = await prisma.approval.findFirst({
             where: { id: req.params.id, organizationId: req.organizationId },
             include: { aiAction: true }
         });
+        let standaloneAction = null;
 
-        if (!approval) return res.status(404).json({ error: 'Approval not found' });
-        if (approval.status !== 'PENDING') return res.status(400).json({ error: 'Approval already resolved' });
+        if (!approval) {
+            standaloneAction = await prisma.aIAction.findFirst({
+                where: { id: req.params.id, organizationId: req.organizationId },
+                include: { approval: true }
+            });
+            if (standaloneAction?.approval) {
+                approval = { ...standaloneAction.approval, aiAction: standaloneAction };
+                standaloneAction = null;
+            }
+        }
 
+        if (!approval && !standaloneAction) {
+            return res.status(404).json({ error: 'Approval not found' });
+        }
+
+        const currentStatus = approval ? approval.status : standaloneAction.status;
+        if (currentStatus !== 'PENDING') {
+            return res.status(400).json({ error: 'Approval already resolved' });
+        }
+
+        const targetAction = approval ? approval.aiAction : standaloneAction;
         let dispatchResult = null;
+
         if (status === 'APPROVED') {
-            const conversationId = approval.aiAction?.conversationId;
+            const conversationId = targetAction?.conversationId;
             let messageId = bodyMessageId;
 
             if (!messageId && conversationId) {
@@ -688,25 +862,44 @@ router.put('/approvals/:id', async (req, res) => {
             }
         }
 
-        // Update approval
-        await prisma.approval.update({
-            where: { id: req.params.id },
-            data: {
-                status,
-                approvedBy: req.user.id,
-                reason: reason || null,
-                resolvedAt: new Date()
-            }
-        });
+        const existingDbUser = req.user?.id
+            ? await prisma.user.findUnique({ where: { id: req.user.id }, select: { id: true } })
+            : null;
+        const safeApproverId = existingDbUser?.id || null;
 
-        // Update the associated AI action
-        await prisma.aIAction.update({
-            where: { id: approval.aiActionId },
-            data: {
-                status: status === 'APPROVED' ? 'APPROVED' : 'REJECTED',
-                requiresApproval: false
-            }
-        });
+        if (approval) {
+            await prisma.approval.update({
+                where: { id: approval.id },
+                data: {
+                    status,
+                    approvedBy: safeApproverId,
+                    reason: reason || approval.reason || null,
+                    resolvedAt: new Date()
+                }
+            });
+        } else if (standaloneAction) {
+            await prisma.approval.create({
+                data: {
+                    organizationId: req.organizationId,
+                    aiActionId: standaloneAction.id,
+                    approvedBy: safeApproverId,
+                    status,
+                    reason: reason || standaloneAction.summary || standaloneAction.title || null,
+                    resolvedAt: new Date()
+                }
+            });
+        }
+
+        if (targetAction?.id) {
+            await prisma.aIAction.update({
+                where: { id: targetAction.id },
+                data: {
+                    status: status === 'APPROVED' ? 'APPROVED' : 'REJECTED',
+                    requiresApproval: false,
+                    isRead: true
+                }
+            });
+        }
 
         res.json({
             success: true,

@@ -116,37 +116,73 @@ function ApprovalsPage() {
                 query = query.eq('status', statusFilter);
             }
 
-            const { data: appData, error: appError } = await query;
-            if (appError) throw appError;
+            const [appRes, orgActionsRes] = await Promise.all([
+                query,
+                supabase
+                    .from('ai_actions')
+                    .select('*')
+                    .eq('organizationId', orgId)
+                    .order('createdAt', { ascending: false }),
+            ]);
 
-            const actionIds = (appData || []).map((a) => a.aiActionId).filter(Boolean);
-            let actionMap = {};
+            if (appRes.error) throw appRes.error;
+
+            const appData = appRes.data || [];
+            const allOrgActions = orgActionsRes.data || [];
+
+            // Also grab ALL approval aiActionIds in this org so we know which ai_actions already have an Approval row
+            const { data: allApprovalLinks } = await supabase
+                .from('approvals')
+                .select('aiActionId')
+                .eq('organizationId', orgId);
+            const linkedActionIds = new Set((allApprovalLinks || []).map((a) => a.aiActionId).filter(Boolean));
+
+            const unlinkedActions = allOrgActions.filter((act) => {
+                if (linkedActionIds.has(act.id)) return false;
+                const mappedStatus =
+                    act.status === 'EXECUTED' ? 'APPROVED' : act.status === 'FAILED' ? 'REJECTED' : act.status;
+                const isRelevant = Boolean(act.requiresApproval) || act.status === 'PENDING';
+                if (!isRelevant) return false;
+                if (statusFilter !== 'ALL' && mappedStatus !== statusFilter) return false;
+                return true;
+            });
+
+            const actionMap = allOrgActions.reduce((acc, a) => ({ ...acc, [a.id]: a }), {});
+            const actionIds = appData.map((a) => a.aiActionId).filter((id) => id && !actionMap[id]);
             let convMap = {};
             let customerMap = {};
             let userMap = {};
 
             if (actionIds.length > 0) {
-                const { data: actionsData } = await supabase.from('ai_actions').select('*').in('id', actionIds);
-                if (actionsData) {
-                    actionMap = actionsData.reduce((acc, a) => ({ ...acc, [a.id]: a }), {});
-                    const convIds = [...new Set(actionsData.map((a) => a.conversationId).filter(Boolean))];
-                    if (convIds.length > 0) {
-                        const { data: convData } = await supabase.from('conversations').select('*').in('id', convIds);
-                        if (convData) {
-                            convMap = convData.reduce((acc, c) => ({ ...acc, [c.id]: c }), {});
-                            const customerIds = [...new Set(convData.map((c) => c.customerId).filter(Boolean))];
-                            if (customerIds.length > 0) {
-                                const { data: custData } = await supabase.from('customers').select('*').in('id', customerIds);
-                                if (custData) {
-                                    customerMap = custData.reduce((acc, c) => ({ ...acc, [c.id]: c }), {});
-                                }
-                            }
+                const { data: extraActions } = await supabase.from('ai_actions').select('*').in('id', actionIds);
+                (extraActions || []).forEach((a) => {
+                    actionMap[a.id] = a;
+                });
+            }
+
+            const allRelevantConvIds = [
+                ...new Set(
+                    [...Object.values(actionMap), ...unlinkedActions]
+                        .map((a) => a?.conversationId)
+                        .filter(Boolean)
+                ),
+            ];
+
+            if (allRelevantConvIds.length > 0) {
+                const { data: convData } = await supabase.from('conversations').select('*').in('id', allRelevantConvIds);
+                if (convData) {
+                    convMap = convData.reduce((acc, c) => ({ ...acc, [c.id]: c }), {});
+                    const customerIds = [...new Set(convData.map((c) => c.customerId).filter(Boolean))];
+                    if (customerIds.length > 0) {
+                        const { data: custData } = await supabase.from('customers').select('*').in('id', customerIds);
+                        if (custData) {
+                            customerMap = custData.reduce((acc, c) => ({ ...acc, [c.id]: c }), {});
                         }
                     }
                 }
             }
 
-            const approverIds = [...new Set((appData || []).map((a) => a.approvedBy).filter(Boolean))];
+            const approverIds = [...new Set(appData.map((a) => a.approvedBy).filter(Boolean))];
             if (approverIds.length > 0) {
                 const { data: userData } = await supabase.from('users').select('id, displayName').in('id', approverIds);
                 if (userData) {
@@ -154,7 +190,7 @@ function ApprovalsPage() {
                 }
             }
 
-            const combined = (appData || []).map((app) => {
+            const combinedApprovals = appData.map((app) => {
                 const aiAction = actionMap[app.aiActionId] || null;
                 const conv = aiAction ? convMap[aiAction.conversationId] : null;
                 const customer = conv ? customerMap[conv.customerId] : null;
@@ -168,6 +204,8 @@ function ApprovalsPage() {
                             ...aiAction,
                             description:
                                 app.reason ||
+                                aiAction.summary ||
+                                aiAction.title ||
                                 (typeof aiAction.output === 'string'
                                     ? aiAction.output
                                     : aiAction.output?.reason || aiAction.actionType),
@@ -186,6 +224,43 @@ function ApprovalsPage() {
                         },
                 };
             });
+
+            const combinedStandalone = unlinkedActions.map((act) => {
+                const conv = act.conversationId ? convMap[act.conversationId] : null;
+                const customer = conv ? customerMap[conv.customerId] : null;
+                const mappedStatus =
+                    act.status === 'EXECUTED' ? 'APPROVED' : act.status === 'FAILED' ? 'REJECTED' : act.status;
+
+                return {
+                    id: act.id,
+                    organizationId: act.organizationId,
+                    aiActionId: act.id,
+                    status: mappedStatus,
+                    reason: act.summary || act.title || null,
+                    createdAt: act.createdAt,
+                    resolvedAt: act.executedAt || null,
+                    approver: null,
+                    aiAction: {
+                        ...act,
+                        actionType: act.title || act.actionType || 'AI Escalation',
+                        description:
+                            act.summary ||
+                            (typeof act.output === 'string'
+                                ? act.output
+                                : act.output?.reason || act.title || act.actionType),
+                        conversation: conv
+                            ? {
+                                ...conv,
+                                customer: customer || { name: 'Customer' },
+                            }
+                            : null,
+                    },
+                };
+            });
+
+            const combined = [...combinedApprovals, ...combinedStandalone].sort(
+                (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+            );
 
             setApprovals(combined);
             await fetchPendingDrafts();

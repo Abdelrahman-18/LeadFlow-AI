@@ -3,39 +3,162 @@ import { supabase } from '../supabaseClient';
 import { getActiveOrganizationId } from '../utils/organization';
 
 const leadflowService = {
-    // Dashboard (Read-only with org-scoped Supabase fallback)
-    getDashboard: async () => {
+    // Dashboard (Read-only with org-scoped & timeframe-scoped Supabase fallback)
+    getDashboard: async (params = {}) => {
         try {
-            return await api.get('/leadflow/dashboard').then(r => r.data);
+            return await api.get('/leadflow/dashboard', { params }).then(r => r.data);
         } catch (e) {
             const orgId = getActiveOrganizationId();
-            const [convRes, oppRes, appRes] = await Promise.all([
-                supabase
-                    .from('conversations')
-                    .select('*', { count: 'exact', head: true })
-                    .eq('organizationId', orgId),
-                supabase
-                    .from('revenue_opportunities')
-                    .select('potentialRevenue, status')
-                    .eq('organizationId', orgId),
-                supabase
-                    .from('approvals')
-                    .select('*', { count: 'exact', head: true })
-                    .eq('organizationId', orgId)
-                    .eq('status', 'PENDING'),
+            const rawRange = String(params?.timeRange || 'All Time').trim().toUpperCase();
+            const sinceIso =
+                rawRange === '24H'
+                    ? new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
+                    : rawRange === '7D'
+                        ? new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString()
+                        : rawRange === '30D'
+                            ? new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString()
+                            : null;
+
+            let convQuery = supabase
+                .from('conversations')
+                .select('id, customerId, status, lastMessageAt')
+                .eq('organizationId', orgId);
+            let leadsQuery = supabase
+                .from('leads')
+                .select('id, status')
+                .eq('organizationId', orgId);
+            let oppQuery = supabase
+                .from('revenue_opportunities')
+                .select('potentialRevenue, status')
+                .eq('organizationId', orgId);
+            let ordQuery = supabase
+                .from('orders')
+                .select('totalAmount, status')
+                .eq('organizationId', orgId)
+                .not('status', 'in', '("CANCELLED","REFUNDED")');
+            let appQuery = supabase
+                .from('approvals')
+                .select('id, aiActionId, status')
+                .eq('organizationId', orgId);
+            let actQuery = supabase
+                .from('ai_actions')
+                .select('id, actionType, riskLevel, status, title, summary, createdAt')
+                .eq('organizationId', orgId)
+                .order('createdAt', { ascending: false });
+
+            if (sinceIso) {
+                convQuery = convQuery.gte('lastMessageAt', sinceIso);
+                leadsQuery = leadsQuery.gte('createdAt', sinceIso);
+                oppQuery = oppQuery.gte('createdAt', sinceIso);
+                ordQuery = ordQuery.gte('orderDate', sinceIso);
+                appQuery = appQuery.gte('createdAt', sinceIso);
+                actQuery = actQuery.gte('createdAt', sinceIso);
+            }
+
+            const [convRes, allOrgConvsRes, leadsRes, oppRes, ordRes, appRes, actRes] = await Promise.all([
+                convQuery,
+                supabase.from('conversations').select('id, customerId').eq('organizationId', orgId),
+                leadsQuery,
+                oppQuery,
+                ordQuery,
+                appQuery,
+                actQuery,
             ]);
+
+            const allOrgConvs = allOrgConvsRes.data || [];
+            const allConvIds = allOrgConvs.map(c => c.id);
+            const customerIds = [...new Set(allOrgConvs.map(c => c.customerId).filter(Boolean))];
+
+            let recentMsgsQuery = allConvIds.length > 0
+                ? supabase
+                    .from('messages')
+                    .select('id, conversationId, sender, content, status, createdAt')
+                    .in('conversationId', allConvIds)
+                    .order('createdAt', { ascending: false })
+                    .limit(10)
+                : null;
+
+            let pendingDraftsQuery = allConvIds.length > 0
+                ? supabase
+                    .from('messages')
+                    .select('id', { count: 'exact', head: true })
+                    .in('conversationId', allConvIds)
+                    .eq('status', 'PENDING_APPROVAL')
+                : null;
+
+            if (sinceIso) {
+                if (recentMsgsQuery) recentMsgsQuery = recentMsgsQuery.gte('createdAt', sinceIso);
+                if (pendingDraftsQuery) pendingDraftsQuery = pendingDraftsQuery.gte('createdAt', sinceIso);
+            }
+
+            const [msgsRes, draftsRes, custRes] = await Promise.all([
+                recentMsgsQuery || { data: [] },
+                pendingDraftsQuery || { count: 0 },
+                customerIds.length > 0
+                    ? supabase.from('customers').select('id, name, avatarUrl').in('id', customerIds)
+                    : { data: [] },
+            ]);
+
+            const customerMap = (custRes.data || []).reduce((acc, c) => ({ ...acc, [c.id]: c }), {});
+            const convMap = allOrgConvs.reduce((acc, c) => ({ ...acc, [c.id]: c }), {});
+
             const opportunities = oppRes.data || [];
-            const potentialRevenue = opportunities.reduce((s, o) => s + (Number(o.potentialRevenue) || 0), 0);
-            const wonCount = opportunities.filter(o => ['WON', 'CLOSED_WON'].includes((o.status || '').toUpperCase())).length;
-            const winRate = opportunities.length ? Math.round((wonCount / opportunities.length) * 100) : 0;
+            const pipelineRevenue = opportunities.reduce((s, o) => s + (Number(o.potentialRevenue) || 0), 0);
+            const wonCount = opportunities.filter(o => ['WON', 'CLOSED_WON'].includes(String(o.status || '').toUpperCase())).length;
+
+            const leads = leadsRes.data || [];
+            const convertedLeads = leads.filter(l => String(l.status || '').toUpperCase() === 'CONVERTED').length;
+            const winRate = opportunities.length > 0
+                ? Math.round((wonCount / opportunities.length) * 100)
+                : leads.length > 0
+                    ? Math.round((convertedLeads / leads.length) * 100)
+                    : 0;
+
+            const orders = ordRes.data || [];
+            const ordersCount = orders.length;
+            const totalSales = orders.reduce((s, o) => s + (Number(o.totalAmount) || 0), 0);
+            const averageOrderValue = ordersCount > 0 ? Math.round(totalSales / ordersCount) : 0;
+
+            const approvalRows = appRes.data || [];
+            const linkedActionIds = new Set(approvalRows.map(a => a.aiActionId).filter(Boolean));
+            const pendingApprovalsRows = approvalRows.filter(a => a.status === 'PENDING').length;
+
+            const aiActions = actRes.data || [];
+            const unlinkedPendingActions = aiActions.filter(
+                act => act.status === 'PENDING' && !linkedActionIds.has(act.id)
+            ).length;
+            const pendingDraftMessages = draftsRes.count ?? 0;
+            const pendingApprovals = pendingApprovalsRows + unlinkedPendingActions + pendingDraftMessages;
+
+            const recentActivity = (msgsRes.data || []).map(msg => {
+                const conv = convMap[msg.conversationId];
+                const cust = conv ? customerMap[conv.customerId] : null;
+                return {
+                    id: msg.id,
+                    customerName: cust?.name || 'Unknown',
+                    avatarUrl: cust?.avatarUrl || null,
+                    message: (msg.content || '').substring(0, 240),
+                    time: msg.createdAt,
+                    senderType: msg.sender,
+                    type: msg.sender,
+                    conversationId: msg.conversationId,
+                };
+            });
 
             return {
                 metrics: {
-                    totalConversations: convRes.count ?? 0,
-                    potentialRevenue,
+                    totalConversations: (convRes.data || []).length,
+                    ordersCount,
+                    totalSales,
+                    totalRevenue: totalSales,
+                    averageOrderValue,
+                    pipelineRevenue,
+                    potentialRevenue: pipelineRevenue,
                     winRate,
-                    pendingApprovals: appRes.count ?? 0,
+                    pendingApprovals,
                 },
+                alerts: aiActions.slice(0, 5),
+                recentActivity,
             };
         }
     },
