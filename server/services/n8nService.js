@@ -39,6 +39,7 @@ async function callN8nWebhook(webhookPath, payload, { timeoutMs = 60000 } = {}) 
             headers: {
                 'Content-Type': 'application/json',
                 'x-leadflow-secret': getWebhookSecret(),
+                'ngrok-skip-browser-warning': 'true',
             },
             body: JSON.stringify(payload),
             signal: AbortSignal.timeout(timeoutMs),

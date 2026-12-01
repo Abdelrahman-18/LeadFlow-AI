@@ -7,25 +7,35 @@ dotenv.config();
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// CORS Configuration (supports comma-separated CORS_ORIGIN and explicit PATCH preflight)
-const allowedOrigins = (process.env.CORS_ORIGIN || '')
+// CORS Configuration (allows https://*.vercel.app, localhost:5173, and comma-separated CORS_ORIGIN)
+const VERCEL_APP_ORIGIN_REGEX = /^https:\/\/([a-z0-9-]+\.)+vercel\.app$/i;
+const DEFAULT_LOCAL_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173'];
+
+const envAllowedOrigins = (process.env.CORS_ORIGIN || '')
     .split(',')
     .map((origin) => origin.trim())
     .filter(Boolean);
 
+function matchesConfiguredOrigin(origin) {
+    if (VERCEL_APP_ORIGIN_REGEX.test(origin) || DEFAULT_LOCAL_ORIGINS.includes(origin)) {
+        return true;
+    }
+    return envAllowedOrigins.some((pattern) => {
+        if (pattern === '*' || pattern === origin) return true;
+        if (!pattern.includes('*')) return false;
+        const regexStr = `^${pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`;
+        return new RegExp(regexStr, 'i').test(origin);
+    });
+}
+
 const corsOptions = {
     origin: (origin, callback) => {
-        if (
-            !origin ||
-            allowedOrigins.length === 0 ||
-            allowedOrigins.includes('*') ||
-            allowedOrigins.includes(origin)
-        ) {
+        if (!origin || matchesConfiguredOrigin(origin)) {
             return callback(null, true);
         }
         return callback(new Error(`Origin ${origin} not allowed by CORS`));
     },
-    methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
     credentials: true,
     optionsSuccessStatus: 204,

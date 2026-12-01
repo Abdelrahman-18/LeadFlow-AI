@@ -277,7 +277,7 @@ const AIAgentChat = () => {
             // Process artifacts if returned
             let messageArtifacts = [];
             if (result?.artifacts && Array.isArray(result.artifacts)) {
-                const apiOrigin = (import.meta.env.VITE_API_URL || 'http://localhost:3000/api').replace(/\/api\/?$/, '');
+                const apiOrigin = ((import.meta.env.VITE_API_URL || '').trim() || '/api').replace(/\/api\/?$/, '');
                 messageArtifacts = result.artifacts.map(artifact => {
                     let artifactUrl = artifact.url;
                     if (artifactUrl && !artifactUrl.startsWith('http')) {

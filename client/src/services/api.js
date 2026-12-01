@@ -9,7 +9,7 @@ import axios from 'axios';
  * - 401 auto-logout via response interceptor
  */
 const api = axios.create({
-    baseURL: import.meta.env.VITE_API_URL || 'http://localhost:3000/api',
+    baseURL: (import.meta.env.VITE_API_URL || '').trim() || '/api',
     headers: {
         'Content-Type': 'application/json',
     },
