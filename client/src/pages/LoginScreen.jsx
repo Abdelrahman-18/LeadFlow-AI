@@ -19,8 +19,12 @@ const LoginScreen = () => {
         try {
             await login(username, password);
             navigate('/leadflow');
-        } catch {
-            setError('Invalid credentials. Please try again.');
+        } catch (err) {
+            const serverMsg =
+                err?.response?.data?.message ||
+                err?.response?.data?.error ||
+                null;
+            setError(serverMsg || 'Invalid credentials. Please try again.');
         } finally {
             setLoading(false);
         }

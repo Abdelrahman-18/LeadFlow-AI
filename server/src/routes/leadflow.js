@@ -6,34 +6,16 @@
 
 const express = require('express');
 const router = express.Router();
-const jwt = require('jsonwebtoken');
 
 const { PrismaClient } = require('@prisma/client');
 const prisma = new PrismaClient();
 const n8nService = require('../../services/n8nService');
+const { authMiddleware } = require('../middleware/authMiddleware');
 
 // ============================================================================
 // AUTH MIDDLEWARE
 // ============================================================================
-const authCheck = (req, res, next) => {
-    try {
-        const authHeader = req.headers.authorization;
-        if (!authHeader || !authHeader.startsWith('Bearer ')) {
-            return res.status(401).json({ error: 'No token provided' });
-        }
-        const token = authHeader.substring(7);
-        req.user = jwt.verify(token, process.env.JWT_SECRET);
-        req.organizationId =
-            req.user.organizationId ||
-            process.env.DEFAULT_ORGANIZATION_ID ||
-            '28f4d43b-ed80-4f98-bef0-1fe7ca20d10c';
-        next();
-    } catch (error) {
-        return res.status(401).json({ error: 'Invalid token' });
-    }
-};
-
-router.use(authCheck);
+router.use(authMiddleware);
 
 // Helper to wrap org-scoped queries
 const orgFilter = () => ({ organizationId: req.organizationId });

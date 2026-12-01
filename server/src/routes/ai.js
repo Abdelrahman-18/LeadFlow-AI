@@ -1,29 +1,12 @@
 const express = require('express');
 const router = express.Router();
-const jwt = require('jsonwebtoken');
 const n8nService = require('../../services/n8nService');
+const { authMiddleware } = require('../middleware/authMiddleware');
 
 /**
- * AI Chat Routes — Routed through n8n WF5 (Owner AI Assistant)
+ * AI Chat Routes — Protected by JWT & routed through n8n WF5 (Owner AI Assistant)
  */
-
-function resolveOrganizationId(req) {
-    const authHeader = req.headers.authorization;
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-        try {
-            const decoded = jwt.verify(authHeader.substring(7), process.env.JWT_SECRET);
-            if (decoded?.organizationId) return decoded.organizationId;
-        } catch {
-            // Fall through to body/default fallback when token lacks org or is absent
-        }
-    }
-    return (
-        req.body?.organization_id ||
-        req.body?.organizationId ||
-        process.env.DEFAULT_ORGANIZATION_ID ||
-        '28f4d43b-ed80-4f98-bef0-1fe7ca20d10c'
-    );
-}
+router.use(authMiddleware);
 
 // POST /api/v1/ai/chat/:chatflowId - Route chat through n8n WF5
 router.post('/chat/:chatflowId', async (req, res) => {
@@ -32,7 +15,7 @@ router.post('/chat/:chatflowId', async (req, res) => {
         return res.status(400).json({ error: 'Question is required' });
     }
 
-    const organizationId = resolveOrganizationId(req);
+    const organizationId = req.organizationId;
     const sessionId = String(
         req.body?.session_id || req.body?.sessionId || req.body?.chatId || 'ai-chat-default'
     );

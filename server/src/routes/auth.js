@@ -1,8 +1,7 @@
 /**
  * Authentication Routes
- * 
+ *
  * Concrete implementation of auth endpoints using Prisma + bcrypt + JWT.
- * Extends the SDK AuthController pattern with direct route handlers.
  */
 
 const express = require('express');
@@ -10,83 +9,97 @@ const router = express.Router();
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const { PrismaClient } = require('@prisma/client');
+const { authMiddleware, DEFAULT_ORG_ID } = require('../middleware/authMiddleware');
 
 const prisma = new PrismaClient();
 
+function resolvePrimaryOrganization(user) {
+    const memberships = Array.isArray(user?.memberships) ? user.memberships : [];
+    const targetOrgId = user?.currentOrganizationId || DEFAULT_ORG_ID;
+
+    const preferredMembership =
+        memberships.find((m) => m.organizationId === targetOrgId) ||
+        memberships.find((m) => m.organizationId === DEFAULT_ORG_ID) ||
+        memberships[0] ||
+        null;
+
+    return preferredMembership?.organization || null;
+}
+
 /**
  * POST /api/auth/login
- * 
- * Accepts { username, password } where username is the email address.
- * Returns { token, user } on success.
+ *
+ * Accepts { username, password } or { email, password }.
+ * Returns { token, user } signed with JWT_SECRET and bound to the active organizationId.
  */
 router.post('/login', async (req, res) => {
     try {
-        // Frontend sends 'username' which is actually the email
+        if (!process.env.JWT_SECRET) {
+            console.error('[Auth] Missing JWT_SECRET environment variable');
+            return res.status(500).json({
+                error: 'Server configuration error',
+                message: 'JWT_SECRET is not configured on the server',
+            });
+        }
+
         const { username, password, email: bodyEmail } = req.body;
-        const email = bodyEmail || username;
+        const email = String(bodyEmail || username || '').trim().toLowerCase();
 
         if (!email || !password) {
             return res.status(400).json({
                 error: 'Validation failed',
-                message: 'Email and password are required'
+                message: 'Email and password are required',
             });
         }
 
-        // Find user by email
         const user = await prisma.user.findUnique({
             where: { email },
             include: {
                 memberships: {
                     include: {
-                        organization: true
-                    }
-                }
-            }
+                        organization: true,
+                    },
+                },
+            },
         });
 
         if (!user) {
             return res.status(401).json({
                 error: 'Unauthorized',
-                message: 'Invalid credentials'
+                message: 'Invalid credentials',
             });
         }
 
-        // Check if user is active
         if (!user.active) {
             return res.status(401).json({
                 error: 'Unauthorized',
-                message: 'Account is deactivated'
+                message: 'Account is deactivated',
             });
         }
 
-        // Verify password
         const validPassword = await bcrypt.compare(password, user.passwordHash);
         if (!validPassword) {
             return res.status(401).json({
                 error: 'Unauthorized',
-                message: 'Invalid credentials'
+                message: 'Invalid credentials',
             });
         }
 
-        // Get primary organization
-        const primaryOrg = user.memberships.length > 0
-            ? user.memberships[0].organization
-            : null;
+        const primaryOrg = resolvePrimaryOrganization(user);
+        const resolvedOrgId = primaryOrg?.id || user.currentOrganizationId || DEFAULT_ORG_ID;
 
-        // Generate JWT token
         const token = jwt.sign(
             {
                 id: user.id,
                 email: user.email,
                 role: user.role,
                 displayName: user.displayName,
-                organizationId: primaryOrg?.id || null
+                organizationId: resolvedOrgId,
             },
             process.env.JWT_SECRET,
             { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
         );
 
-        // Return success
         return res.json({
             token,
             user: {
@@ -95,16 +108,15 @@ router.post('/login', async (req, res) => {
                 name: user.displayName,
                 displayName: user.displayName,
                 role: user.role,
-                organizationId: primaryOrg?.id || null,
-                organizationName: primaryOrg?.name || null
-            }
+                organizationId: resolvedOrgId,
+                organizationName: primaryOrg?.name || 'LeadFlow Demo Store',
+            },
         });
-
     } catch (error) {
         console.error('[Auth] Login error:', error);
         return res.status(500).json({
             error: 'Internal Server Error',
-            message: 'Login failed'
+            message: 'Login failed',
         });
     }
 });
@@ -118,33 +130,33 @@ router.post('/logout', (req, res) => {
 
 /**
  * GET /api/auth/me
- * Returns current user from JWT token
+ * Validates the Bearer token and returns the current user + active organizationId.
  */
-router.get('/me', async (req, res) => {
+router.get('/me', authMiddleware, async (req, res) => {
     try {
-        const authHeader = req.headers.authorization;
-        if (!authHeader || !authHeader.startsWith('Bearer ')) {
-            return res.status(401).json({ error: 'No token provided' });
-        }
-
-        const token = authHeader.substring(7);
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
         const user = await prisma.user.findUnique({
-            where: { id: decoded.id },
-            select: {
-                id: true,
-                email: true,
-                displayName: true,
-                role: true,
-                active: true,
-                currentOrganizationId: true
-            }
+            where: { id: req.user.id },
+            include: {
+                memberships: {
+                    include: { organization: true },
+                },
+            },
         });
 
         if (!user) {
-            return res.status(404).json({ error: 'User not found' });
+            return res.json({
+                id: req.user.id,
+                email: req.user.email,
+                name: req.user.displayName,
+                displayName: req.user.displayName,
+                role: req.user.role,
+                organizationId: req.organizationId,
+            });
         }
+
+        const primaryOrg = resolvePrimaryOrganization(user);
+        const resolvedOrgId =
+            req.user.organizationId || primaryOrg?.id || user.currentOrganizationId || DEFAULT_ORG_ID;
 
         return res.json({
             id: user.id,
@@ -152,12 +164,12 @@ router.get('/me', async (req, res) => {
             name: user.displayName,
             displayName: user.displayName,
             role: user.role,
-            organizationId: user.currentOrganizationId
+            organizationId: resolvedOrgId,
+            organizationName: primaryOrg?.name || null,
         });
-
     } catch (error) {
         console.error('[Auth] Me error:', error);
-        return res.status(401).json({ error: 'Invalid token' });
+        return res.status(500).json({ error: 'Failed to load current user' });
     }
 });
 

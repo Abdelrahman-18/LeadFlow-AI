@@ -1,22 +1,12 @@
-import api from './api';
-
-export const DEFAULT_DEMO_USER = {
-    email: 'admin@abcfashion.com',
-    name: 'Demo Admin',
-    displayName: 'Demo Admin',
-    role: 'ADMIN'
-};
+import api, { isValidStoredJwt, clearStoredAuth } from './api';
 
 const login = async (username, password, twoFactorToken = null) => {
-    sessionStorage.removeItem('demo_logged_out');
     const response = await api.post('/auth/login', { username, password, twoFactorToken });
 
-    // If 2FA is required, return the response without storing token
     if (response.data.requires2FA) {
         return response.data;
     }
 
-    // Normal login or successful 2FA login
     if (response.data.token) {
         localStorage.setItem('token', response.data.token);
         localStorage.setItem('user', JSON.stringify(response.data.user));
@@ -24,37 +14,44 @@ const login = async (username, password, twoFactorToken = null) => {
     return response.data;
 };
 
+const getMe = async () => {
+    const response = await api.get('/auth/me');
+    if (response.data) {
+        localStorage.setItem('user', JSON.stringify(response.data));
+    }
+    return response.data;
+};
+
 const logout = () => {
-    sessionStorage.setItem('demo_logged_out', 'true');
-    localStorage.removeItem('token');
-    localStorage.removeItem('user');
-    window.location.href = '/login';
+    clearStoredAuth();
+    if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('leadflow:unauthorized'));
+        window.location.href = '/login';
+    }
 };
 
 const getCurrentUser = () => {
-    const userStr = localStorage.getItem('user');
-    if (userStr) {
-        try {
-            return JSON.parse(userStr);
-        } catch {
-            return DEFAULT_DEMO_USER;
-        }
-    }
-    if (sessionStorage.getItem('demo_logged_out') === 'true') {
+    const token = localStorage.getItem('token');
+    if (!isValidStoredJwt(token)) {
+        clearStoredAuth();
         return null;
     }
-    localStorage.setItem('user', JSON.stringify(DEFAULT_DEMO_USER));
-    if (!localStorage.getItem('token')) {
-        localStorage.setItem('token', 'demo-token');
+
+    const userStr = localStorage.getItem('user');
+    if (!userStr) return null;
+
+    try {
+        return JSON.parse(userStr);
+    } catch {
+        clearStoredAuth();
+        return null;
     }
-    return DEFAULT_DEMO_USER;
 };
 
 const updateCurrentUser = (updatedUser) => {
     localStorage.setItem('user', JSON.stringify(updatedUser));
 };
 
-// Profile management
 const updateProfile = async (profileData) => {
     const response = await api.put('/auth/profile', profileData);
     if (response.data.user) {
@@ -69,11 +66,10 @@ const uploadProfilePicture = async (file) => {
 
     const response = await api.post('/auth/profile-picture', formData, {
         headers: {
-            'Content-Type': 'multipart/form-data'
-        }
+            'Content-Type': 'multipart/form-data',
+        },
     });
 
-    // Update user in localStorage with new profile picture URL
     const currentUser = getCurrentUser();
     if (currentUser && response.data.profilePictureUrl) {
         currentUser.profilePictureUrl = response.data.profilePictureUrl;
@@ -86,46 +82,39 @@ const uploadProfilePicture = async (file) => {
 const changePassword = async (currentPassword, newPassword) => {
     const response = await api.put('/auth/change-password', {
         currentPassword,
-        newPassword
+        newPassword,
     });
     return response.data;
 };
 
-// 2FA management
 const enable2FA = async () => {
     const response = await api.post('/auth/enable-2fa');
-    return response.data; // Returns { secret, qrCode, message }
+    return response.data;
 };
 
 const verify2FA = async (token) => {
     const response = await api.post('/auth/verify-2fa', { token });
-
-    // Update user in localStorage to reflect 2FA is now enabled
     const currentUser = getCurrentUser();
     if (currentUser) {
         currentUser.twoFactorEnabled = true;
         updateCurrentUser(currentUser);
     }
-
     return response.data;
 };
 
 const disable2FA = async (password) => {
     const response = await api.post('/auth/disable-2fa', { password });
-
-    // Update user in localStorage to reflect 2FA is now disabled
     const currentUser = getCurrentUser();
     if (currentUser) {
         currentUser.twoFactorEnabled = false;
         updateCurrentUser(currentUser);
     }
-
     return response.data;
 };
 
 export default {
-    DEFAULT_DEMO_USER,
     login,
+    getMe,
     logout,
     getCurrentUser,
     updateProfile,

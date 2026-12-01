@@ -1,13 +1,35 @@
 import axios from 'axios';
 
 /**
- * Axios API Instance
- * 
- * Pre-configured with:
- * - Base URL from environment variable
- * - JWT token injection via request interceptor
- * - 401 auto-logout via response interceptor
+ * Validate that a cached token has a 3-segment JWT structure, is not a placeholder,
+ * and has not passed its `exp` timestamp.
  */
+export function isValidStoredJwt(token) {
+    if (!token || typeof token !== 'string' || token === 'demo-token') {
+        return false;
+    }
+    const parts = token.split('.');
+    if (parts.length !== 3 || parts.some((p) => !p)) {
+        return false;
+    }
+    try {
+        const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+        const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+        const payload = JSON.parse(atob(padded));
+        if (payload?.exp && payload.exp * 1000 <= Date.now()) {
+            return false;
+        }
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+export function clearStoredAuth() {
+    localStorage.removeItem('token');
+    localStorage.removeItem('user');
+}
+
 const api = axios.create({
     baseURL: (import.meta.env.VITE_API_URL || '').trim() || '/api',
     headers: {
@@ -15,32 +37,36 @@ const api = axios.create({
     },
 });
 
-// Request interceptor - Attach JWT token
+// Request interceptor — attach only valid JWTs; purge stale/placeholder tokens immediately
 api.interceptors.request.use(
     (config) => {
         const token = localStorage.getItem('token');
         if (token) {
-            config.headers.Authorization = `Bearer ${token}`;
+            if (isValidStoredJwt(token)) {
+                config.headers.Authorization = `Bearer ${token}`;
+            } else {
+                clearStoredAuth();
+            }
         }
         return config;
     },
-    (error) => {
-        return Promise.reject(error);
-    }
+    (error) => Promise.reject(error)
 );
 
-// Response interceptor - Handle 401 (unauthorized)
+// Response interceptor — clear stale tokens and trigger clean sign-in redirect on any 401
 api.interceptors.response.use(
     (response) => response,
     (error) => {
-        if (error.response && error.response.status === 401) {
-            const token = localStorage.getItem('token');
-            const isDemoMode = !token || token === 'demo-token';
-            if (!isDemoMode) {
-                // Token expired or invalid - clear storage and redirect to login
-                localStorage.removeItem('token');
-                localStorage.removeItem('user');
-                window.location.href = '/login';
+        const requestUrl = String(error?.config?.url || '');
+        const isLoginAttempt = requestUrl.includes('/auth/login');
+
+        if (error.response && error.response.status === 401 && !isLoginAttempt) {
+            clearStoredAuth();
+            if (typeof window !== 'undefined') {
+                window.dispatchEvent(new Event('leadflow:unauthorized'));
+                if (window.location.pathname !== '/login') {
+                    window.location.replace('/login');
+                }
             }
         }
         return Promise.reject(error);
