@@ -1,265 +1,161 @@
 import { useState, useEffect } from 'react';
-import { useTranslation } from 'react-i18next';
-import { supabase } from '../supabaseClient';
 import leadflowService from '../services/leadflowService';
-import { Bot, Search, Loader2, Sparkles, Copy, Lightbulb, Target, TrendingUp, AlertTriangle, MessageSquare, ChevronLeft, ChevronRight, History } from 'lucide-react';
+import AssistantResponsePanel from '../components/AssistantResponsePanel';
+import {
+    Bot, Loader2, Sparkles, Lightbulb, Target, TrendingUp,
+    AlertTriangle, MessageSquare, History, RotateCcw
+} from 'lucide-react';
 
 const SUGGESTED_PROMPTS = [
-    "How do I close the deal with Yasmine who has a 91 lead score?",
-    "What's my next best action for the Hossam discount opportunity?",
-    "Give me a talk track for handling price objections",
-    "Which leads should I prioritize this week?",
-    "How can I increase my close rate on qualified leads?",
-    "What questions should I ask on my next discovery call?"
+    'How do I prioritize our active leads right now?',
+    'How many leads do we have per pipeline stage?',
+    'A customer says shipping is too expensive. Give me a short persuasive reply.',
+    'Which leads should I follow up with this week?',
+    'How can I increase our close rate on qualified leads?',
+    'What questions should I ask on my next discovery call?',
 ];
 
 const QUICK_ACTIONS = [
     { id: 'prioritize', label: 'Prioritize Leads', icon: Target, desc: 'Rank my leads by urgency' },
     { id: 'next-action', label: 'Next Best Action', icon: Lightbulb, desc: 'What to do for each deal' },
     { id: 'talk-track', label: 'Objection Handling', icon: MessageSquare, desc: 'Scripts for common objections' },
-    { id: 'forecast', label: 'Pipeline Forecast', icon: TrendingUp, desc: 'Revenue prediction this quarter' },
+    { id: 'forecast', label: 'Pipeline Forecast', icon: TrendingUp, desc: 'Revenue prediction & breakdown' },
     { id: 'coaching', label: 'Deal Coaching', icon: Sparkles, desc: 'Specific deal strategy' },
-    { id: 'risk', label: 'Risk Assessment', icon: AlertTriangle, desc: 'Identify deals at risk' }
+    { id: 'risk', label: 'Risk Assessment', icon: AlertTriangle, desc: 'Identify deals at risk' },
 ];
 
-function CopilotsPage() {
-    const { t } = useTranslation();
-    const [messages, setMessages] = useState([
-        {
-            id: 'welcome',
-            sender: 'ai',
-            content: `Welcome to **Sales Co-Pilots**! 🤖 I'm your AI sales coach powered by MicroMind Core.
+const WELCOME_MESSAGE = {
+    id: 'welcome',
+    sender: 'ai',
+    content: `Welcome to **Sales Co-Pilots**! I'm your AI sales coach powered by the **LeadFlow AI Engine**.
 
 I can help you with:
-• **Deal coaching** — "How do I close the Hossam opportunity?"
+• **Live pipeline analytics** — "How many leads do we have per stage?"
 • **Lead prioritization** — "Which leads need attention this week?"
-• **Talk tracks** — "Give me a script for price objections"
-• **Pipeline forecasting** — "What's my forecast for Q4?"
-• **Risk assessment** — "Which deals are at risk?"
+• **Talk tracks grounded in your Knowledge Base** — "A customer says shipping is expensive. How should I reply?"
+• **Deal coaching & risk assessment** — Ask about any open opportunity or bottleneck.
 
-**Quick actions below** or ask me anything about your deals, leads, or sales strategy.`,
-            timestamp: new Date().toISOString()
-        }
-    ]);
+Use **Quick Actions** on the left or ask a question below.`,
+    timestamp: new Date().toISOString(),
+};
+
+function createCopilotSessionId() {
+    return `copilot-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function CopilotsPage() {
+    const [sessionId, setSessionId] = useState(createCopilotSessionId);
+    const [messages, setMessages] = useState([WELCOME_MESSAGE]);
     const [input, setInput] = useState('');
     const [loading, setLoading] = useState(false);
     const [showHistory, setShowHistory] = useState(false);
     const [history, setHistory] = useState([]);
     const [activeQuickAction, setActiveQuickAction] = useState(null);
 
-    // Load chat history from Supabase chat_history table
     useEffect(() => {
-        const loadCopilotHistory = async () => {
+        const saved = localStorage.getItem('copilot_history');
+        if (saved) {
             try {
-                const { data } = await supabase
-                    .from('chat_history')
-                    .select('*')
-                    .eq('agentType', 'copilot')
-                    .order('createdAt', { ascending: false })
-                    .limit(20);
-
-                if (data && data.length > 0) {
-                    setHistory(data.map(h => ({
-                        id: h.id,
-                        question: h.message,
-                        answer: h.response,
-                        timestamp: h.createdAt
-                    })));
-                }
-            } catch (e) {
-                console.warn('Failed to load chat history from Supabase:', e);
-                const saved = localStorage.getItem('copilot_history');
-                if (saved) {
-                    try { setHistory(JSON.parse(saved)); } catch (err) {}
-                }
+                const parsed = JSON.parse(saved);
+                if (Array.isArray(parsed)) setHistory(parsed);
+            } catch {
+                // Ignore corrupted history cache
             }
-        };
-        loadCopilotHistory();
+        }
     }, []);
 
-    // Ground Copilot answers in live Supabase deals, leads, and policies
-    const queryCopilotWithDatabase = async (question) => {
-        const lower = question.toLowerCase();
-        const [oppsRes, leadsRes, knowRes] = await Promise.all([
-            supabase.from('revenue_opportunities').select('*'),
-            supabase.from('leads').select('*'),
-            supabase.from('knowledge_items').select('*')
-        ]);
-
-        const opps = oppsRes.data || [];
-        const leads = leadsRes.data || [];
-        const know = knowRes.data || [];
-
-        if (lower.includes('yasmine')) {
-            const opp = opps.find(o => o.title?.toLowerCase().includes('yasmine')) || opps[1];
-            return {
-                text: `🎯 **Deal Coaching for Yasmine Adel:**\n\n` +
-                    `• **Opportunity Value:** EGP ${Number(opp?.potentialRevenue || 4098).toLocaleString()} (Denim Jacket + Merino Wool Sweater Bundle)\n` +
-                    `• **Lead Score:** 91/100 (Highest closing intent)\n` +
-                    `• **Buying Trigger:** She requested light wash in Medium and is excited about qualifying for free shipping.\n\n` +
-                    `💡 **Recommended Next Step:**\n` +
-                    `Send a direct message confirming size Medium reservation in light wash, and share the one-click secure checkout link. Remind her of the free shipping bundle incentive to prevent hesitation.`,
-                source: 'Supabase Live Opportunity Data'
-            };
-        }
-
-        if (lower.includes('hossam')) {
-            const opp = opps.find(o => o.title?.toLowerCase().includes('hossam')) || opps[0];
-            return {
-                text: `💼 **Action Plan for Hossam Badr Deal:**\n\n` +
-                    `• **Package:** Wedding Outfit Package (${opp?.title || 'Suit, Shirt, Shoes'})\n` +
-                    `• **Value:** EGP ${Number(opp?.potentialRevenue || 4297).toLocaleString()}\n` +
-                    `• **Lead Score:** 84/100 (High buying intent, price sensitive)\n` +
-                    `• **Current Blocker:** Customer requested a 15% discount. AI auto-policy max is 10%.\n\n` +
-                    `⚡ **Action Required:**\n` +
-                    `A manager approval request is already submitted in the **Approvals** tab. Once approved, offer him a 12-15% discount code valid for 24 hours to finalize the entire package.`,
-                source: 'Supabase Opportunities & Approvals'
-            };
-        }
-
-        if (lower.includes('prioritize') || lower.includes('rank') || lower.includes('priority')) {
-            const sorted = [...opps].sort((a, b) => (b.leadScore || 0) - (a.leadScore || 0));
-            const listText = sorted.map((o, idx) =>
-                `${idx + 1}. **${o.title}**\n   • Score: ${o.leadScore || 80}/100 | Value: EGP ${Number(o.potentialRevenue || 0).toLocaleString()} | Status: ${o.status}`
-            ).join('\n\n');
-
-            return {
-                text: `📋 **Lead Prioritization Matrix (Ranked by AI Closing Score):**\n\n` +
-                    listText +
-                    `\n\n💡 **Focus Strategy:** Prioritize Yasmine Adel and Hossam Badr today — both have >80 intent scores and immediate purchasing timelines.`,
-                source: 'Supabase Revenue Opportunities'
-            };
-        }
-
-        if (lower.includes('forecast') || lower.includes('quarter') || lower.includes('prediction')) {
-            const totalOpp = opps.reduce((s, o) => s + (Number(o.potentialRevenue) || 0), 0);
-            return {
-                text: `📊 **Revenue Pipeline Forecast:**\n\n` +
-                    `• **Best Case Scenario:** EGP ${(totalOpp * 1.25).toLocaleString()} (all deals close + add-on recommendations)\n` +
-                    `• **Likely Forecast:** EGP ${totalOpp.toLocaleString()} (based on current 3 active opportunities)\n` +
-                    `• **Conservative Floor:** EGP ${(totalOpp * 0.7).toLocaleString()} (closing only highest-scored leads)\n\n` +
-                    `Current closed revenue in orders is already **EGP 15,195**, putting the organization on track for a strong growth trajectory.`,
-                source: 'Supabase Pipeline Forecasting'
-            };
-        }
-
-        if (lower.includes('objection') || lower.includes('talk track') || lower.includes('price')) {
-            return {
-                text: `🎙️ **Objection Handling Talk Tracks (Grounded in ABC Fashion Policies):**\n\n` +
-                    `1. **"The price is a bit high for me"**\n` +
-                    `   *Talk Track:* "I completely understand! We use 100% premium Egyptian cotton and merino wool designed to last years without fading. If you combine items over EGP 2,000, I can also apply complimentary express shipping."\n\n` +
-                    `2. **"I need to think about it"**\n` +
-                    `   *Talk Track:* "No problem at all! Keep in mind we only have 2 pieces remaining in your size right now. Would it help if I reserve it for you until tonight?"\n\n` +
-                    `3. **"Can I get a discount?"**\n` +
-                    `   *Talk Track:* "We offer bundle savings when pairing accessories with outerwear. Let's see if we can get you free shipping and our seasonal bundle rate!"`,
-                source: 'Supabase Knowledge Base & Deal Transcripts'
-            };
-        }
-
-        const totalOpp = opps.reduce((s, o) => s + (Number(o.potentialRevenue) || 0), 0);
-        return {
-            text: `🤖 **MicroMind Sales Copilot Insight:**\n\n` +
-                `You have **${opps.length} active opportunities** worth **EGP ${totalOpp.toLocaleString()}** in your pipeline.\n\n` +
-                `• **Top Recommendation:** Review the pending approval for Hossam Badr (15% discount) and follow up with Yasmine Adel on her denim bundle.\n` +
-                `• Need specific deal coaching? Mention any customer name or ask for customized talk tracks anytime.`,
-            source: 'Supabase Live Copilot'
-        };
-    };
-
-    const handleSend = async (customInput) => {
-        const question = customInput || input;
-        if (!question.trim()) return;
-
-        const userMessage = {
+    const saveToHistory = (question, result) => {
+        const entry = {
             id: Date.now().toString(),
-            sender: 'user',
-            content: question,
-            timestamp: new Date().toISOString()
+            question,
+            answer: result?.reply || result?.text || '',
+            result,
+            timestamp: new Date().toISOString(),
         };
-
-        setMessages(prev => [...prev, userMessage]);
-        if (!customInput) setInput('');
-        setLoading(true);
-
-        try {
-            // First run Copilot with Supabase data grounding
-            const result = await queryCopilotWithDatabase(question);
-
-            const aiMessage = {
-                id: (Date.now() + 1).toString(),
-                sender: 'ai',
-                content: result.text,
-                timestamp: new Date().toISOString(),
-                source: result.source
-            };
-
-            setMessages(prev => [...prev, aiMessage]);
-            saveToHistory(question, result.text);
-            setActiveQuickAction(null);
-
-            // Record to Supabase chat_history table
-            try {
-                await supabase.from('chat_history').insert({
-                    organizationId: '4d01ebeb-a684-4e84-bb66-a4ed5c76f42c',
-                    agentType: 'copilot',
-                    message: question,
-                    response: result.text,
-                    createdAt: new Date().toISOString()
-                });
-            } catch (histErr) {
-                console.warn('Failed to insert chat_history:', histErr);
-            }
-        } catch (error) {
-            console.error('Copilot Supabase query error, attempting fallback:', error);
-            try {
-                const result = await leadflowService.askCopilot(question, {
-                    activeQuickAction,
-                    recentMessages: messages.slice(-5)
-                });
-
-                const aiMessage = {
-                    id: (Date.now() + 1).toString(),
-                    sender: 'ai',
-                    content: result.text,
-                    timestamp: new Date().toISOString(),
-                    source: result.source
-                };
-
-                setMessages(prev => [...prev, aiMessage]);
-                saveToHistory(question, result.text);
-            } catch (err) {
-                const errorMessage = {
-                    id: (Date.now() + 1).toString(),
-                    sender: 'ai',
-                    content: `I'm having trouble connecting right now. Please try again in a moment.`,
-                    timestamp: new Date().toISOString()
-                };
-                setMessages(prev => [...prev, errorMessage]);
-            }
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    const saveToHistory = (question, answer) => {
-        const entry = { id: Date.now().toString(), question, answer, timestamp: new Date().toISOString() };
         const newHistory = [entry, ...history.slice(0, 49)];
         setHistory(newHistory);
         localStorage.setItem('copilot_history', JSON.stringify(newHistory));
     };
 
+    const handleNewChat = () => {
+        setSessionId(createCopilotSessionId());
+        setMessages([{ ...WELCOME_MESSAGE, timestamp: new Date().toISOString() }]);
+        setActiveQuickAction(null);
+    };
+
+    const handleSend = async (customInput) => {
+        const question = (customInput || input).trim();
+        if (!question || loading) return;
+
+        const userMessage = {
+            id: `user-${Date.now()}`,
+            sender: 'user',
+            content: question,
+            timestamp: new Date().toISOString(),
+        };
+
+        setMessages((prev) => [...prev, userMessage]);
+        if (!customInput) setInput('');
+        setLoading(true);
+
+        try {
+            const result = await leadflowService.askCopilot(question, {
+                sessionId,
+                context: activeQuickAction ? { activeQuickAction } : undefined,
+            });
+
+            const aiText = result?.reply || result?.text || 'No response received.';
+            const aiMessage = {
+                id: `ai-${Date.now()}`,
+                sender: 'ai',
+                content: aiText,
+                reply: aiText,
+                mode: result?.mode || 'strategy',
+                sql_executed: result?.sql_executed || null,
+                chart: result?.chart || null,
+                recommended_actions: Array.isArray(result?.recommended_actions)
+                    ? result.recommended_actions
+                    : [],
+                source: result?.source || 'n8n-wf5',
+                timestamp: new Date().toISOString(),
+            };
+
+            setMessages((prev) => [...prev, aiMessage]);
+            saveToHistory(question, aiMessage);
+            setActiveQuickAction(null);
+        } catch (error) {
+            console.error('Copilot query error:', error);
+            const errMsg =
+                error?.response?.data?.error ||
+                error?.message ||
+                'I encountered an error connecting to the LeadFlow AI Engine. Please try again.';
+            setMessages((prev) => [
+                ...prev,
+                {
+                    id: `ai-err-${Date.now()}`,
+                    sender: 'ai',
+                    content: `⚠️ ${errMsg}`,
+                    reply: `⚠️ ${errMsg}`,
+                    timestamp: new Date().toISOString(),
+                },
+            ]);
+        } finally {
+            setLoading(false);
+        }
+    };
+
     const handleQuickAction = (actionId) => {
-        const action = QUICK_ACTIONS.find(a => a.id === actionId);
+        const action = QUICK_ACTIONS.find((a) => a.id === actionId);
         if (!action) return;
 
         setActiveQuickAction(actionId);
         const prompts = {
-            prioritize: "Rank all my current leads by urgency and potential revenue. Give me a prioritized list with reasons.",
-            'next-action': "For each of my open deals, what's the single next best action I should take this week?",
-            'talk-track': "Give me proven talk tracks for the top 3 objections I face: price, timing, and 'need to think about it'.",
-            forecast: "Based on my current pipeline, what's my revenue forecast for this quarter? Show best case, likely, and worst case.",
-            coaching: "I need coaching on my highest-value deal. Ask me 3 diagnostic questions to give me a tailored strategy.",
-            risk: "Analyze my pipeline and identify which deals are at risk of stalling or losing. Give me specific warning signs."
+            prioritize: 'Rank my current leads by lead score, stage, and potential revenue. Give me a prioritized action list.',
+            'next-action': 'For our active leads and conversations, what is the single next best action we should take right now?',
+            'talk-track': 'Give me practical talk tracks grounded in our knowledge base for handling shipping fee and pricing objections.',
+            forecast: 'Show our current pipeline breakdown by stage and revenue potential.',
+            coaching: 'Analyze our open high-score leads and suggest specific closing tactics.',
+            risk: 'Identify any conversations or leads at risk of stalling or needing human follow-up.',
         };
         handleSend(prompts[actionId]);
     };
@@ -267,17 +163,19 @@ I can help you with:
     const loadHistoryItem = (item) => {
         setMessages([
             {
-                id: Date.now().toString(),
+                id: `hist-u-${Date.now()}`,
                 sender: 'user',
                 content: item.question,
-                timestamp: item.timestamp
+                timestamp: item.timestamp,
             },
             {
-                id: (Date.now() + 1).toString(),
+                id: `hist-a-${Date.now()}`,
                 sender: 'ai',
                 content: item.answer,
-                timestamp: item.timestamp
-            }
+                reply: item.answer,
+                ...(item.result || {}),
+                timestamp: item.timestamp,
+            },
         ]);
         setShowHistory(false);
     };
@@ -291,7 +189,6 @@ I can help you with:
                 display: 'flex', flexDirection: 'column',
                 background: 'var(--bg-surface, #1E2025)'
             }}>
-                {/* Panel Header */}
                 <div style={{
                     padding: '20px 20px 16px',
                     borderBottom: '1px solid var(--border-subtle, #2a2a2a)',
@@ -326,7 +223,7 @@ I can help you with:
 
                     {!showHistory ? (
                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginTop: '12px' }}>
-                            {QUICK_ACTIONS.map(action => {
+                            {QUICK_ACTIONS.map((action) => {
                                 const Icon = action.icon;
                                 const isActive = activeQuickAction === action.id;
                                 return (
@@ -341,18 +238,6 @@ I can help you with:
                                             cursor: 'pointer', textAlign: 'left',
                                             display: 'flex', flexDirection: 'column', gap: '6px',
                                             transition: 'all 0.2s'
-                                        }}
-                                        onMouseEnter={(e) => {
-                                            if (!isActive) {
-                                                e.currentTarget.style.background = 'rgba(128, 91, 231,0.06)';
-                                                e.currentTarget.style.borderColor = 'rgba(128, 91, 231,0.3)';
-                                            }
-                                        }}
-                                        onMouseLeave={(e) => {
-                                            if (!isActive) {
-                                                e.currentTarget.style.background = 'rgba(255,255,255,0.03)';
-                                                e.currentTarget.style.borderColor = 'var(--border-subtle, #333)';
-                                            }
                                         }}
                                     >
                                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -373,7 +258,7 @@ I can help you with:
                                     <div style={{ fontSize: '11px', marginTop: '4px' }}>Your conversations will appear here</div>
                                 </div>
                             ) : (
-                                history.map(item => (
+                                history.map((item) => (
                                     <button
                                         key={item.id}
                                         onClick={() => loadHistoryItem(item)}
@@ -382,10 +267,7 @@ I can help you with:
                                             borderBottom: '1px solid var(--border-subtle, #222)',
                                             background: 'transparent', cursor: 'pointer', textAlign: 'left',
                                             display: 'flex', flexDirection: 'column', gap: '4px',
-                                            transition: 'background 0.15s'
                                         }}
-                                        onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.03)'}
-                                        onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
                                     >
                                         <span style={{ fontSize: '12px', fontWeight: 500, color: 'var(--text-primary, #F5F6FA)' }}>
                                             {item.question.substring(0, 60)}{item.question.length > 60 ? '...' : ''}
@@ -401,7 +283,7 @@ I can help you with:
                 </div>
 
                 {/* Suggested Prompts */}
-                <div style={{ padding: '16px 20px' }}>
+                <div style={{ padding: '16px 20px', overflowY: 'auto' }}>
                     <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-primary, #F5F6FA)' }}>
                         Suggested Questions
                     </span>
@@ -417,16 +299,6 @@ I can help you with:
                                     cursor: 'pointer', textAlign: 'left', fontSize: '11px',
                                     transition: 'all 0.2s'
                                 }}
-                                onMouseEnter={(e) => {
-                                    e.currentTarget.style.background = 'rgba(128, 91, 231,0.08)';
-                                    e.currentTarget.style.borderColor = '#805BE7';
-                                    e.currentTarget.style.color = '#fff';
-                                }}
-                                onMouseLeave={(e) => {
-                                    e.currentTarget.style.background = 'rgba(255,255,255,0.03)';
-                                    e.currentTarget.style.borderColor = 'var(--border-subtle, #333)';
-                                    e.currentTarget.style.color = 'var(--text-secondary, #BBB)';
-                                }}
                             >
                                 {prompt}
                             </button>
@@ -436,7 +308,7 @@ I can help you with:
             </div>
 
             {/* Right Panel - Chat Interface */}
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', background: 'var(--bg-page, #111214)' }}>
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', background: 'var(--bg-page, #111214)', minWidth: 0 }}>
                 {/* Chat Header */}
                 <div style={{
                     padding: '16px 24px', borderBottom: '1px solid var(--border-subtle, #2a2a2a)',
@@ -456,63 +328,100 @@ I can help you with:
                                 Sales Co-Pilot
                             </div>
                             <div style={{ fontSize: '11px', color: 'var(--text-muted, #888)' }}>
-                                Powered by MicroMind Core · Connected to Live Database
+                                Powered by LeadFlow AI Engine (WF5) · Live Analytics & Strategy
                             </div>
                         </div>
                     </div>
-                    <div style={{ display: 'flex', gap: '8px' }}>
+                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                         <span style={{
                             fontSize: '10px', padding: '4px 8px', borderRadius: '6px',
                             background: 'rgba(52,211,153,0.12)', color: '#34D399', fontWeight: 600
                         }}>
-                            Supabase Connected
+                            WF5 Live
                         </span>
+                        <button
+                            type="button"
+                            onClick={handleNewChat}
+                            disabled={loading}
+                            style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '5px',
+                                padding: '5px 10px',
+                                borderRadius: '7px',
+                                border: '1px solid var(--border-subtle, #333)',
+                                background: 'transparent',
+                                color: 'var(--text-secondary, #A9ADB8)',
+                                fontSize: '11px',
+                                fontWeight: 600,
+                                cursor: 'pointer',
+                            }}
+                        >
+                            <RotateCcw size={12} /> New Chat
+                        </button>
                     </div>
                 </div>
 
                 {/* Messages */}
-                <div style={{ flex: 1, overflowY: 'auto', padding: '24px', maxWidth: '800px', margin: '0 auto', width: '100%' }}>
-                    {messages.map((msg, idx) => (
+                <div style={{ flex: 1, overflowY: 'auto', padding: '24px', maxWidth: '860px', margin: '0 auto', width: '100%', boxSizing: 'border-box' }}>
+                    {messages.map((msg) => (
                         <div key={msg.id} style={{
                             display: 'flex', justifyContent: msg.sender === 'ai' ? 'flex-start' : 'flex-end',
                             marginBottom: '20px', animation: 'fadeIn 0.3s ease'
                         }}>
                             <div style={{
-                                maxWidth: '85%', padding: '16px 20px', borderRadius: '16px',
+                                maxWidth: '88%', padding: '16px 20px', borderRadius: '16px',
                                 background: msg.sender === 'ai'
                                     ? 'var(--bg-surface, #1E2025)'
                                     : 'var(--brand-gradient)',
                                 border: msg.sender === 'ai' ? '1px solid var(--border-subtle, #2a2a2a)' : 'none',
                                 color: msg.sender === 'ai' ? 'var(--text-primary, #F5F6FA)' : '#fff',
                                 fontSize: '14px', lineHeight: 1.6,
-                                boxShadow: msg.sender === 'user' ? '0 4px 20px rgba(128, 91, 231,0.3)' : 'none'
+                                boxShadow: msg.sender === 'user' ? '0 4px 20px rgba(128, 91, 231,0.3)' : 'none',
+                                width: msg.sender === 'ai' && (msg.chart || msg.sql_executed) ? '100%' : 'auto',
                             }}>
-                                {msg.sender === 'ai' && (
-                                    <div style={{
-                                        display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '8px',
-                                        paddingBottom: '8px', borderBottom: '1px solid var(--border-subtle, #2a2a2a)'
-                                    }}>
-                                        <Bot size={14} color="#9B7DF0" />
-                                        <span style={{ fontSize: '11px', fontWeight: 600, color: '#9B7DF0' }}>
-                                            Sales Co-Pilot
-                                        </span>
-                                        {msg.source && (
-                                            <span style={{
-                                                fontSize: '9px', padding: '1px 6px', borderRadius: '4px',
-                                                background: 'rgba(128, 91, 231,0.15)', color: '#C084FC', fontWeight: 600
-                                            }}>
-                                                {msg.source}
+                                {msg.sender === 'ai' ? (
+                                    <>
+                                        <div style={{
+                                            display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '8px',
+                                            paddingBottom: '8px', borderBottom: '1px solid var(--border-subtle, #2a2a2a)'
+                                        }}>
+                                            <Bot size={14} color="#9B7DF0" />
+                                            <span style={{ fontSize: '11px', fontWeight: 600, color: '#9B7DF0' }}>
+                                                Sales Co-Pilot
                                             </span>
-                                        )}
-                                    </div>
+                                            {msg.mode && (
+                                                <span style={{
+                                                    fontSize: '9px', padding: '1px 6px', borderRadius: '4px',
+                                                    background: 'rgba(230, 184, 77, 0.14)', color: '#E6B84D', fontWeight: 600,
+                                                    textTransform: 'uppercase',
+                                                }}>
+                                                    {msg.mode}
+                                                </span>
+                                            )}
+                                            {msg.source && (
+                                                <span style={{
+                                                    fontSize: '9px', padding: '1px 6px', borderRadius: '4px',
+                                                    background: 'rgba(128, 91, 231,0.15)', color: '#C084FC', fontWeight: 600
+                                                }}>
+                                                    {msg.source}
+                                                </span>
+                                            )}
+                                        </div>
+                                        <AssistantResponsePanel
+                                            response={msg}
+                                            onActionClick={(actionText) => handleSend(actionText)}
+                                        />
+                                    </>
+                                ) : (
+                                    <div>{msg.content}</div>
                                 )}
-                                <div dangerouslySetInnerHTML={{ __html: msg.content.replace(/\n/g, '<br>').replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>') }} />
                             </div>
                         </div>
                     ))}
                     {loading && (
                         <div style={{
-                            display: 'flex', justifyContent: 'flex-start', marginBottom: '20px', opacity: 0.6
+                            display: 'flex', justifyContent: 'flex-start', marginBottom: '20px', opacity: 0.75
                         }}>
                             <div style={{
                                 maxWidth: '85%', padding: '16px 20px', borderRadius: '16px',
@@ -524,9 +433,9 @@ I can help you with:
                                     <Bot size={14} color="#9B7DF0" />
                                     <span style={{ fontSize: '11px', fontWeight: 600, color: '#9B7DF0' }}>Sales Co-Pilot</span>
                                 </div>
-                                <div style={{ display: 'flex', gap: '4px' }}>
+                                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                                     <Loader2 className="spin" size={16} color="#805BE7" />
-                                    <span style={{ color: 'var(--text-muted, #888)' }}>Consulting live pipeline data...</span>
+                                    <span style={{ color: 'var(--text-muted, #888)' }}>Querying LeadFlow AI Assistant (WF5)...</span>
                                 </div>
                             </div>
                         </div>
@@ -538,14 +447,14 @@ I can help you with:
                     padding: '16px 24px', borderTop: '1px solid var(--border-subtle, #2a2a2a)',
                     background: 'var(--bg-surface, #1E2025)'
                 }}>
-                    <div style={{ display: 'flex', gap: '10px', maxWidth: '800px', margin: '0 auto' }}>
+                    <div style={{ display: 'flex', gap: '10px', maxWidth: '860px', margin: '0 auto' }}>
                         <div style={{ flex: 1, position: 'relative' }}>
                             <form onSubmit={(e) => { e.preventDefault(); handleSend(); }}>
                                 <input
                                     type="text"
                                     value={input}
                                     onChange={(e) => setInput(e.target.value)}
-                                    placeholder="Ask about deals, leads, strategy, objections..."
+                                    placeholder="Ask about deals, leads, strategy, SQL analytics..."
                                     disabled={loading}
                                     style={{
                                         width: '100%', padding: '12px 16px', borderRadius: '12px',
@@ -571,7 +480,7 @@ I can help you with:
                             }}
                         >
                             {loading ? <Loader2 className="spin" size={18} /> : <Sparkles size={18} />}
-                            <span style={{ display: 'none' }}>Send</span>
+                            <span>Send</span>
                         </button>
                     </div>
                 </div>

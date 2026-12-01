@@ -1,0 +1,461 @@
+{
+  "id": "0L6ERdfwxy20z8fM",
+  "name": "WF2 - Automated Follow-Up Engine",
+  "active": true,
+  "versionId": "dac3a25e-e5a1-41e9-a583-515056ea3922",
+  "nodes": [
+    {
+      "id": "b2000000-0001-4000-8000-000000000001",
+      "name": "Hourly Follow-Up Scan",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        160,
+        300
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "b2000000-0002-4000-8000-000000000002",
+      "name": "Find Stale Warm Leads",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        420,
+        300
+      ],
+      "alwaysOutputData": false,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  o.id AS organization_id,\n  o.name AS organization_name,\n  o.\"systemPrompt\" AS system_prompt,\n  o.\"autonomyMode\" AS autonomy_mode,\n  o.\"telegramBotToken\" AS telegram_bot_token,\n  o.\"messengerPageToken\" AS messenger_page_token,\n  c.id AS conversation_id,\n  LOWER(c.channel::text) AS channel,\n  c.\"channelThreadId\" AS external_user_id,\n  COALESCE(cust.name, 'Customer') AS customer_name,\n  l.status::text AS pipeline_stage,\n  COALESCE(l.\"leadScore\", 0) AS intent_score,\n  l.sentiment,\n  l.intent AS primary_intent,\n  COALESCE(c.\"followupCount\", 0) AS followup_count,\n  hist.recent_history\nFROM public.conversations c\nJOIN public.organizations o ON o.id = c.\"organizationId\"\nJOIN public.customers cust ON cust.id = c.\"customerId\"\nJOIN public.leads l ON l.\"conversationId\" = c.id\nJOIN LATERAL (\n  SELECT m.sender, m.\"createdAt\"\n  FROM public.messages m\n  WHERE m.\"conversationId\" = c.id\n    AND m.status IN ('RECEIVED'::\"MessageStatus\", 'SENT'::\"MessageStatus\")\n  ORDER BY m.\"createdAt\" DESC\n  LIMIT 1\n) last_msg ON true\nJOIN LATERAL (\n  SELECT STRING_AGG(\n    UPPER(m.sender::text) || ': ' || m.content,\n    E'\\n' ORDER BY m.\"createdAt\" ASC\n  ) AS recent_history\n  FROM (\n    SELECT sender, content, \"createdAt\"\n    FROM public.messages\n    WHERE \"conversationId\" = c.id\n      AND status IN ('RECEIVED'::\"MessageStatus\", 'SENT'::\"MessageStatus\")\n    ORDER BY \"createdAt\" DESC\n    LIMIT 6\n  ) m\n) hist ON true\nWHERE c.\"aiPaused\" = false\n  AND l.status IN ('QUALIFYING'::\"LeadStatus\", 'QUALIFIED'::\"LeadStatus\", 'NEGOTIATING'::\"LeadStatus\")\n  AND COALESCE(l.\"leadScore\", 0) >= 40\n  AND last_msg.sender IN ('AI'::\"MessageSender\", 'HUMAN'::\"MessageSender\")\n  AND c.\"lastMessageAt\" < NOW() - (COALESCE(o.\"followupDelayHours\", 24) || ' hours')::interval\n  AND COALESCE(c.\"followupCount\", 0) < COALESCE(o.\"maxFollowups\", 3)\n  AND (\n    c.\"lastFollowupAt\" IS NULL\n    OR c.\"lastFollowupAt\" < NOW() - (COALESCE(o.\"followupDelayHours\", 24) || ' hours')::interval\n  )\n  AND NOT EXISTS (\n    SELECT 1\n    FROM public.messages pm\n    WHERE pm.\"conversationId\" = c.id\n      AND pm.status = 'PENDING_APPROVAL'::\"MessageStatus\"\n  )\nORDER BY COALESCE(l.\"leadScore\", 0) DESC, c.\"lastMessageAt\" ASC\nLIMIT 25;",
+        "options": {}
+      },
+      "credentials": {
+        "postgres": {
+          "id": "kIqnimgU6oN5qAnX",
+          "name": "Postgres (Read/Write)"
+        }
+      }
+    },
+    {
+      "id": "b2000000-0003-4000-8000-000000000003",
+      "name": "Loop Over Leads",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        680,
+        300
+      ],
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      }
+    },
+    {
+      "id": "b2000000-0004-4000-8000-000000000004",
+      "name": "Follow-Up Copywriter Chain",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.5,
+      "position": [
+        960,
+        320
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "=Business Name: {{ $json.organization_name }}\nBusiness Voice / Instructions: {{ $json.system_prompt || 'Friendly, concise sales assistant.' }}\nCustomer Name: {{ $json.customer_name }}\nPipeline Stage: {{ $json.pipeline_stage }}\nIntent Score: {{ $json.intent_score }}/100\nPrimary Intent: {{ $json.primary_intent || 'general inquiry' }}\nFollow-Up Attempt Number: {{ $json.followup_count + 1 }}\n\nRecent Conversation History (oldest to newest):\n{{ $json.recent_history }}\n\nWrite the next follow-up message to re-engage this customer.",
+        "messages": {
+          "messageValues": [
+            {
+              "type": "SystemMessagePromptTemplate",
+              "message": "Act as LeadFlow AI's Autonomous Sales Copywriter. Write a short, natural, personalized follow-up message (2-3 sentences max) to re-engage a quiet lead. STRICT RULES: Match the exact language the customer used in the conversation history (English or Egyptian Arabic). Reference the specific product, price, or question they asked about—never write generic filler like 'Just checking in'. End with one low-friction question that makes replying effortless. Never invent discounts or policies not mentioned in the conversation. Output ONLY the final message text ready to send—no quotes, labels, or explanations."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "b2000000-0005-4000-8000-000000000005",
+      "name": "OpenRouter - Copywriter (0.75)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [
+        960,
+        560
+      ],
+      "credentials": {
+        "openRouterApi": {
+          "id": "pfZXd4xsNBfNl3kf",
+          "name": "OpenRouter account"
+        }
+      },
+      "parameters": {
+        "model": "nvidia/nemotron-3.5-super-vl:free",
+        "options": {
+          "temperature": 0.75
+        }
+      }
+    },
+    {
+      "id": "b2000000-0006-4000-8000-000000000006",
+      "name": "Is Autopilot Enabled?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1320,
+        320
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-wf2-autopilot",
+              "leftValue": "={{ $('Loop Over Leads').item.json.autonomy_mode }}",
+              "rightValue": "autopilot",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "b2000000-0007-4000-8000-000000000007",
+      "name": "Save Pending Follow-Up Draft",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1620,
+        480
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO public.messages (\"conversationId\", sender, content, \"contentType\", status)\nVALUES ($1, 'AI'::\"MessageSender\", $2, 'text', 'PENDING_APPROVAL'::\"MessageStatus\")\nRETURNING id AS draft_message_id;",
+        "options": {
+          "queryReplacement": "={{ [\n  $('Loop Over Leads').item.json.conversation_id,\n  ($('Follow-Up Copywriter Chain').item.json.text || $('Follow-Up Copywriter Chain').item.json.output || '').trim()\n] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "kIqnimgU6oN5qAnX",
+          "name": "Postgres (Read/Write)"
+        }
+      }
+    },
+    {
+      "id": "b2000000-0008-4000-8000-000000000008",
+      "name": "Route Follow-Up Channel",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1620,
+        180
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "rule-wf2-telegram",
+                    "leftValue": "={{ $('Loop Over Leads').item.json.channel }}",
+                    "rightValue": "telegram",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Telegram"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "rule-wf2-messenger",
+                    "leftValue": "={{ $('Loop Over Leads').item.json.channel }}",
+                    "rightValue": "messenger",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Messenger"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "b2000000-0009-4000-8000-000000000009",
+      "name": "Send Telegram Follow-Up",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        1920,
+        80
+      ],
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://api.telegram.org/bot' + $('Loop Over Leads').item.json.telegram_bot_token + '/sendMessage' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"chat_id\": \"{{ $('Loop Over Leads').item.json.external_user_id }}\",\n  \"text\": {{ JSON.stringify(($('Follow-Up Copywriter Chain').item.json.text || $('Follow-Up Copywriter Chain').item.json.output || '').trim()) }}\n}",
+        "options": {}
+      }
+    },
+    {
+      "id": "b2000000-0010-4000-8000-000000000010",
+      "name": "Send Messenger Follow-Up",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        1920,
+        280
+      ],
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v21.0/me/messages",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "access_token",
+              "value": "={{ $('Loop Over Leads').item.json.messenger_page_token }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"recipient\": {\n    \"id\": \"{{ $('Loop Over Leads').item.json.external_user_id }}\"\n  },\n  \"message\": {\n    \"text\": {{ JSON.stringify(($('Follow-Up Copywriter Chain').item.json.text || $('Follow-Up Copywriter Chain').item.json.output || '').trim()) }}\n  }\n}",
+        "options": {}
+      }
+    },
+    {
+      "id": "b2000000-0011-4000-8000-000000000011",
+      "name": "Log Sent Follow-Up & Increment Count",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        2240,
+        180
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH inserted_msg AS (\n  INSERT INTO public.messages (\"conversationId\", sender, content, \"contentType\", status, \"externalMessageId\")\n  VALUES ($1, 'AI'::\"MessageSender\", $2, 'text', 'SENT'::\"MessageStatus\", NULLIF($3, ''))\n  RETURNING id AS message_id\n),\nupdated_conv AS (\n  UPDATE public.conversations\n  SET\n    \"followupCount\" = COALESCE(\"followupCount\", 0) + 1,\n    \"lastFollowupAt\" = NOW(),\n    \"lastMessageAt\" = NOW(),\n    \"updatedAt\" = NOW()\n  WHERE id = $1\n  RETURNING id\n)\nSELECT message_id FROM inserted_msg;",
+        "options": {
+          "queryReplacement": "={{ [\n  $('Loop Over Leads').item.json.conversation_id,\n  ($('Follow-Up Copywriter Chain').item.json.text || $('Follow-Up Copywriter Chain').item.json.output || '').trim(),\n  String($json.result?.message_id || $json.message_id || '')\n] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "kIqnimgU6oN5qAnX",
+          "name": "Postgres (Read/Write)"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Hourly Follow-Up Scan": {
+      "main": [
+        [
+          {
+            "node": "Find Stale Warm Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Stale Warm Leads": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Leads": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Follow-Up Copywriter Chain",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter - Copywriter (0.75)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Follow-Up Copywriter Chain",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Follow-Up Copywriter Chain": {
+      "main": [
+        [
+          {
+            "node": "Is Autopilot Enabled?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Autopilot Enabled?": {
+      "main": [
+        [
+          {
+            "node": "Route Follow-Up Channel",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Save Pending Follow-Up Draft",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Pending Follow-Up Draft": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Follow-Up Channel": {
+      "main": [
+        [
+          {
+            "node": "Send Telegram Follow-Up",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Messenger Follow-Up",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Telegram Follow-Up": {
+      "main": [
+        [
+          {
+            "node": "Log Sent Follow-Up & Increment Count",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Loop Over Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Messenger Follow-Up": {
+      "main": [
+        [
+          {
+            "node": "Log Sent Follow-Up & Increment Count",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Loop Over Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Sent Follow-Up & Increment Count": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": true
+  },
+  "tags": [],
+  "meta": null
+}

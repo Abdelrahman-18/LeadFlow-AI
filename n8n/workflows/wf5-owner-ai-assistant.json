@@ -1,0 +1,535 @@
+{
+  "id": "Rztgi6gRKXjL05cM",
+  "name": "WF5 - Owner AI Assistant (Analytics & Strategy)",
+  "active": true,
+  "versionId": "b8605113-dbee-43b6-8b61-d94053eed123",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "owner-assistant",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "e5000000-0001-4000-8000-000000000001",
+      "name": "Owner Assistant Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        160,
+        304
+      ],
+      "webhookId": "e5000000-0001-4000-8000-000000000001"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-wf5-secret",
+              "leftValue": "={{ $json.headers['x-leadflow-secret'] }}",
+              "rightValue": "={{ $env.LEADFLOW_WEBHOOK_SECRET || 'leadflow_dev_secret' }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "e5000000-0002-4000-8000-000000000002",
+      "name": "Verify Internal API Secret",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        432,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{ \"success\": false, \"error\": \"Unauthorized webhook request\" }",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "e5000000-0003-4000-8000-000000000003",
+      "name": "Reject Unauthorized",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        688,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  o.id AS organization_id,\n  o.name AS organization_name,\n  o.\"autonomyMode\" AS autonomy_mode,\n  c.id AS focus_conversation_id,\n  cust.name AS focus_customer_name,\n  l.status::text AS focus_pipeline_stage,\n  l.\"leadScore\" AS focus_intent_score,\n  l.sentiment AS focus_sentiment,\n  l.intent AS focus_primary_intent\nFROM public.organizations o\nLEFT JOIN public.conversations c\n  ON c.id = NULLIF($2, '')\n AND c.\"organizationId\" = o.id\nLEFT JOIN public.customers cust\n  ON cust.id = c.\"customerId\"\nLEFT JOIN public.leads l\n  ON l.\"conversationId\" = c.id\nWHERE o.id = $1\nLIMIT 1;",
+        "options": {
+          "queryReplacement": "={{ [\n  $('Owner Assistant Webhook').item.json.body.organization_id || $('Owner Assistant Webhook').item.json.body.tenant_id || '',\n  $('Owner Assistant Webhook').item.json.body.focus_conversation_id || ''\n] }}"
+        }
+      },
+      "id": "e5000000-0004-4000-8000-000000000004",
+      "name": "Load Owner Context",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        688,
+        272
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": {
+          "id": "kIqnimgU6oN5qAnX",
+          "name": "Postgres (Read/Write)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const req = $('Owner Assistant Webhook').item.json.body || {};\nconst ctx = $json || {};\nconst query = (req.query || '').trim();\n\nif (!ctx.organization_id) {\n  return [{ json: { is_valid: false, status_code: 404, error_message: 'Organization not found' } }];\n}\nif (!query) {\n  return [{ json: { is_valid: false, status_code: 400, error_message: 'query cannot be empty' } }];\n}\n\nconst focusBlock = ctx.focus_conversation_id\n  ? `Focused Lead Context -> Conversation ID: ${ctx.focus_conversation_id}, Customer: ${ctx.focus_customer_name}, Stage: ${ctx.focus_pipeline_stage}, Intent Score: ${ctx.focus_intent_score}/100, Sentiment: ${ctx.focus_sentiment}, Primary Intent: ${ctx.focus_primary_intent}`\n  : 'Focused Lead Context -> None (general business-wide query)';\n\nreturn [{\n  json: {\n    is_valid: true,\n    organization_id: String(ctx.organization_id),\n    organization_name: ctx.organization_name || 'Business',\n    autonomy_mode: ctx.autonomy_mode || 'approval',\n    session_id: String(req.session_id || 'default').trim(),\n    query,\n    focus_block: focusBlock\n  }\n}];"
+      },
+      "id": "e5000000-0005-4000-8000-000000000005",
+      "name": "Validate Assistant Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        944,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-wf5-valid",
+              "leftValue": "={{ $json.is_valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "e5000000-0006-4000-8000-000000000006",
+      "name": "Is Request Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1200,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={ \"success\": false, \"error\": {{ JSON.stringify($json.error_message) }} }",
+        "options": {
+          "responseCode": "={{ $json.status_code || 400 }}"
+        }
+      },
+      "id": "e5000000-0007-4000-8000-000000000007",
+      "name": "Return Validation Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1472,
+        464
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.query }}",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "={{ 'You are the Owner AI Assistant inside LeadFlow AI for \"' + $json.organization_name + '\" (current mode: ' + $json.autonomy_mode + '). You combine two roles: (1) a precise PostgreSQL business analyst and (2) an experienced RevOps & sales strategist.\\n\\n' + $json.focus_block + '\\n\\nMANDATORY ORGANIZATION ISOLATION & SQL RULES:\\n- The active \"organizationId\" is STRICTLY the text string: ' + $json.organization_id + ' (do NOT cast IDs with ::uuid; all Prisma IDs are text).\\n- Whenever you use run_analytics_sql, EVERY query MUST be a read-only SELECT statement AND MUST filter by \"organizationId\" = \\'' + $json.organization_id + '\\'.\\n- When querying messages (which has no \"organizationId\" column), JOIN conversations c ON messages.\"conversationId\" = c.id AND filter WHERE c.\"organizationId\" = \\'' + $json.organization_id + '\\'.\\n- Allowed tables ONLY: conversations, messages, leads, customers, ai_actions. NEVER query organizations, users, sessions, n8n_chat_histories, or any auth/token columns.\\n- Always double-quote camelCase Prisma columns (e.g., \"organizationId\", \"conversationId\", \"leadScore\", \"createdAt\", \"lastMessageAt\", \"aiPaused\", \"actionType\", \"riskLevel\", \"isRead\").\\n- Always call get_analytics_schema first if you are unsure of exact column names.\\n- Never fabricate numbers. If the database returns 0 rows, state that clearly.\\n\\nSTRATEGY & COACHING RULES:\\n- When asked for sales scripts, objection handling, or offer positioning, call business_knowledge_base first so your advice matches this store\\'s real pricing and policies.\\n- Match the owner\\'s language (English or Egyptian Arabic).\\n- Set \"mode\" to \"analytics\" for data/metrics queries, \"strategy\" for pure coaching/copywriting, or \"hybrid\" when combining database insights with strategic recommendations.\\n- Set \"chart\" to null unless the response includes quantitative data suited for a bar, line, pie, kpi, or table visualization.\\n- Even when refusing a restricted or unsafe request (such as querying organizations or credentials), you MUST still return the refusal inside the required JSON structure (mode: \"strategy\", reply: \"<refusal>\", chart: null, sql_executed: null) rather than plain text.\\n- Return the JSON object directly with top-level keys (mode, reply, sql_executed, chart)—do not nest it inside an outer output key.' }}"
+        }
+      },
+      "id": "e5000000-0008-4000-8000-000000000008",
+      "name": "Owner AI Assistant Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        1568,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "model": "nvidia/nemotron-3.5-super-vl:free",
+        "options": {
+          "temperature": 0.2
+        }
+      },
+      "id": "e5000000-0009-4000-8000-000000000009",
+      "name": "OpenRouter - Owner Assistant (0.2)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [
+        1232,
+        560
+      ],
+      "credentials": {
+        "openRouterApi": {
+          "id": "pfZXd4xsNBfNl3kf",
+          "name": "OpenRouter account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ 'owner_' + $json.organization_id + '_' + $json.session_id }}",
+        "contextWindowLength": 10
+      },
+      "id": "e5000000-0010-4000-8000-000000000010",
+      "name": "Owner Chat Memory",
+      "type": "@n8n/n8n-nodes-langchain.memoryPostgresChat",
+      "typeVersion": 1.3,
+      "position": [
+        1392,
+        560
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "kIqnimgU6oN5qAnX",
+          "name": "Postgres (Read/Write)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Inspect available columns and data types for conversations, messages, leads, customers, and ai_actions before writing SQL.",
+        "operation": "executeQuery",
+        "query": "SELECT table_name, column_name, data_type\nFROM information_schema.columns\nWHERE table_schema = 'public'\n  AND table_name IN ('conversations', 'messages', 'leads', 'customers', 'ai_actions')\nORDER BY table_name, ordinal_position;",
+        "options": {}
+      },
+      "id": "e5000000-0011-4000-8000-000000000011",
+      "name": "get_analytics_schema",
+      "type": "n8n-nodes-base.postgresTool",
+      "typeVersion": 2.5,
+      "position": [
+        1552,
+        560
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "ybwNgeXtjFtnnAuk",
+          "name": "leadflow_readonly"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Execute a safe read-only PostgreSQL SELECT query against conversations, messages, leads, customers, or ai_actions. All IDs are text (NO ::uuid casts). Always double-quote camelCase Prisma columns (e.g., \"organizationId\", \"conversationId\", \"leadScore\", \"createdAt\", \"lastMessageAt\", \"aiPaused\"). MUST filter by \"organizationId\" = '<active_organization_id>' (for messages, JOIN conversations c ON messages.\"conversationId\" = c.id WHERE c.\"organizationId\" = '<active_organization_id>').",
+        "operation": "executeQuery",
+        "query": "={{ $fromAI('sql_query', 'A read-only PostgreSQL SELECT query using double-quoted camelCase Prisma column names and text organizationId filtering (NO ::uuid casts)', 'string') }}",
+        "options": {}
+      },
+      "id": "e5000000-0012-4000-8000-000000000012",
+      "name": "run_analytics_sql",
+      "type": "n8n-nodes-base.postgresTool",
+      "typeVersion": 2.5,
+      "position": [
+        1712,
+        560
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "ybwNgeXtjFtnnAuk",
+          "name": "leadflow_readonly"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "retrieve-as-tool",
+        "toolName": "business_knowledge_base",
+        "toolDescription": "Search this business's products, pricing, FAQs, and policies when giving sales coaching, objection-handling scripts, or pipeline recommendations.",
+        "tableName": {
+          "__rl": true,
+          "value": "knowledge_base",
+          "mode": "id"
+        },
+        "topK": 5,
+        "options": {
+          "queryName": "match_documents",
+          "metadata": {
+            "metadataValues": [
+              {
+                "name": "organization_id",
+                "value": "={{ $json.organization_id }}"
+              }
+            ]
+          }
+        }
+      },
+      "id": "e5000000-0013-4000-8000-000000000013",
+      "name": "Business Knowledge Base",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreSupabase",
+      "typeVersion": 1,
+      "position": [
+        1824,
+        560
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "cCbMjjOeofIJEws0",
+          "name": "Supabase API credential"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "model": "={{ 'nvidia/nemotron-3.5-embed-1b:free' }}",
+        "options": {
+          "dimensions": 1536
+        }
+      },
+      "id": "e5000000-0014-4000-8000-000000000014",
+      "name": "OpenAI Embeddings (3-small)",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1.1,
+      "position": [
+        1920,
+        768
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "bKryMzcAW2bUNjy2",
+          "name": "OpenAi account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"mode\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"analytics\",\n        \"strategy\",\n        \"hybrid\"\n      ]\n    },\n    \"reply\": {\n      \"type\": \"string\"\n    },\n    \"sql_executed\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ]\n    },\n    \"chart\": {\n      \"type\": [\n        \"object\",\n        \"null\"\n      ],\n      \"properties\": {\n        \"type\": {\n          \"type\": \"string\"\n        },\n        \"title\": {\n          \"type\": \"string\"\n        },\n        \"xKey\": {\n          \"type\": \"string\"\n        },\n        \"yKey\": {\n          \"type\": \"string\"\n        },\n        \"data\": {\n          \"type\": \"array\",\n          \"items\": {\n            \"type\": \"object\"\n          }\n        }\n      }\n    },\n    \"recommended_actions\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"string\"\n      }\n    }\n  },\n  \"required\": [\n    \"mode\",\n    \"reply\",\n    \"sql_executed\",\n    \"chart\"\n  ]\n}",
+        "autoFix": true
+      },
+      "id": "e5000000-0015-4000-8000-000000000015",
+      "name": "Owner Response JSON Parser",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.2,
+      "position": [
+        2080,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"success\": true,\n  \"mode\": {{ JSON.stringify($json.output.mode) }},\n  \"reply\": {{ JSON.stringify($json.output.reply) }},\n  \"sql_executed\": {{ JSON.stringify($json.output.sql_executed || null) }},\n  \"chart\": {{ JSON.stringify($json.output.chart || null) }},\n  \"recommended_actions\": {{ JSON.stringify($json.output.recommended_actions || []) }}\n}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "e5000000-0016-4000-8000-000000000016",
+      "name": "Return Assistant Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2000,
+        224
+      ]
+    }
+  ],
+  "connections": {
+    "Owner Assistant Webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify Internal API Secret",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Internal API Secret": {
+      "main": [
+        [
+          {
+            "node": "Load Owner Context",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject Unauthorized",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Owner Context": {
+      "main": [
+        [
+          {
+            "node": "Validate Assistant Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Assistant Request": {
+      "main": [
+        [
+          {
+            "node": "Is Request Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Request Valid?": {
+      "main": [
+        [
+          {
+            "node": "Owner AI Assistant Agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Validation Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter - Owner Assistant (0.2)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Owner AI Assistant Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "Owner Response JSON Parser",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Owner Chat Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "Owner AI Assistant Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "get_analytics_schema": {
+      "ai_tool": [
+        [
+          {
+            "node": "Owner AI Assistant Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "run_analytics_sql": {
+      "ai_tool": [
+        [
+          {
+            "node": "Owner AI Assistant Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Business Knowledge Base": {
+      "ai_tool": [
+        [
+          {
+            "node": "Owner AI Assistant Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Embeddings (3-small)": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Business Knowledge Base",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Owner Response JSON Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Owner AI Assistant Agent",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Owner AI Assistant Agent": {
+      "main": [
+        [
+          {
+            "node": "Return Assistant Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": true
+  },
+  "tags": [],
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}

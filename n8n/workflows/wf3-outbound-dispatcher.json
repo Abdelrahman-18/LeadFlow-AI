@@ -1,0 +1,564 @@
+{
+  "id": "rEMMyVqXAjdpoUGo",
+  "name": "WF3 - Outbound Message Dispatcher",
+  "active": true,
+  "versionId": "5dce4590-9c0a-4e7f-a7a1-528c59a42dc6",
+  "nodes": [
+    {
+      "id": "c3000000-0001-4000-8000-000000000001",
+      "name": "Outbound Dispatch Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        160,
+        300
+      ],
+      "webhookId": "c3000000-0001-4000-8000-000000000001",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "outbound-dispatch",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "c3000000-0002-4000-8000-000000000002",
+      "name": "Verify Internal API Secret",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        420,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-wf3-secret",
+              "leftValue": "={{ $json.headers['x-leadflow-secret'] }}",
+              "rightValue": "={{ $env.LEADFLOW_WEBHOOK_SECRET || 'leadflow_dev_secret' }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "c3000000-0003-4000-8000-000000000003",
+      "name": "Reject Unauthorized",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        480
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{ \"success\": false, \"error\": \"Unauthorized webhook request\" }",
+        "options": {
+          "responseCode": 401
+        }
+      }
+    },
+    {
+      "id": "c3000000-0004-4000-8000-000000000004",
+      "name": "Load Dispatch Context",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        680,
+        260
+      ],
+      "alwaysOutputData": true,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  o.id AS organization_id,\n  o.\"telegramBotToken\" AS telegram_bot_token,\n  o.\"messengerPageToken\" AS messenger_page_token,\n  c.id AS conversation_id,\n  LOWER(c.channel::text) AS channel,\n  c.\"channelThreadId\" AS external_user_id,\n  m.id AS existing_message_id,\n  m.content AS existing_content,\n  m.status::text AS existing_status\nFROM public.organizations o\nJOIN public.conversations c ON c.\"organizationId\" = o.id\nLEFT JOIN public.messages m\n  ON m.id = NULLIF($3, '')\n AND m.\"conversationId\" = c.id\nWHERE o.id = $1\n  AND c.id = $2\nLIMIT 1;",
+        "options": {
+          "queryReplacement": "={{ [\n  $('Outbound Dispatch Webhook').item.json.body.organization_id || $('Outbound Dispatch Webhook').item.json.body.tenant_id || '',\n  $('Outbound Dispatch Webhook').item.json.body.conversation_id || '',\n  $('Outbound Dispatch Webhook').item.json.body.message_id || ''\n] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "kIqnimgU6oN5qAnX",
+          "name": "Postgres (Read/Write)"
+        }
+      }
+    },
+    {
+      "id": "c3000000-0005-4000-8000-000000000005",
+      "name": "Prepare & Validate Dispatch",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        940,
+        260
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const req = $('Outbound Dispatch Webhook').item.json.body || {};\nconst ctx = $json || {};\nconst action = req.action;\n\nif (!ctx.conversation_id || !ctx.organization_id) {\n  return [{ json: { is_valid: false, status_code: 404, error_message: 'Organization or conversation not found' } }];\n}\n\nif (action !== 'manual_reply' && action !== 'approve_draft') {\n  return [{ json: { is_valid: false, status_code: 400, error_message: 'Invalid action. Use manual_reply or approve_draft.' } }];\n}\n\nif (action === 'approve_draft') {\n  if (!ctx.existing_message_id) {\n    return [{ json: { is_valid: false, status_code: 404, error_message: 'Draft message not found for this conversation' } }];\n  }\n  if (ctx.existing_status === 'SENT') {\n    return [{ json: { is_valid: false, status_code: 409, error_message: 'Draft message has already been sent' } }];\n  }\n}\n\nconst finalContent = ((req.content !== undefined && req.content !== null ? String(req.content) : '') || ctx.existing_content || '').trim();\nif (!finalContent) {\n  return [{ json: { is_valid: false, status_code: 400, error_message: 'Message content cannot be empty' } }];\n}\n\nif (ctx.channel === 'telegram' && !ctx.telegram_bot_token) {\n  return [{ json: { is_valid: false, status_code: 400, error_message: 'Organization Telegram bot token is not configured' } }];\n}\nif (ctx.channel === 'messenger' && !ctx.messenger_page_token) {\n  return [{ json: { is_valid: false, status_code: 400, error_message: 'Organization Messenger page token is not configured' } }];\n}\n\nreturn [{\n  json: {\n    is_valid: true,\n    action,\n    organization_id: ctx.organization_id,\n    conversation_id: ctx.conversation_id,\n    existing_message_id: ctx.existing_message_id || null,\n    channel: ctx.channel,\n    external_user_id: String(ctx.external_user_id),\n    message_text: finalContent,\n    telegram_bot_token: ctx.telegram_bot_token,\n    messenger_page_token: ctx.messenger_page_token,\n    should_pause_ai: req.pause_ai !== undefined ? Boolean(req.pause_ai) : (action === 'manual_reply'),\n    is_followup: Boolean(req.is_followup)\n  }\n}];"
+      }
+    },
+    {
+      "id": "c3000000-0006-4000-8000-000000000006",
+      "name": "Is Dispatch Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1200,
+        260
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-wf3-valid",
+              "leftValue": "={{ $json.is_valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "c3000000-0007-4000-8000-000000000007",
+      "name": "Return Validation Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1460,
+        460
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={ \"success\": false, \"error\": {{ JSON.stringify($json.error_message) }} }",
+        "options": {
+          "responseCode": "={{ $json.status_code || 400 }}"
+        }
+      }
+    },
+    {
+      "id": "c3000000-0008-4000-8000-000000000008",
+      "name": "Route Outbound Channel",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1460,
+        220
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "rule-wf3-telegram",
+                    "leftValue": "={{ $json.channel }}",
+                    "rightValue": "telegram",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Telegram"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "rule-wf3-messenger",
+                    "leftValue": "={{ $json.channel }}",
+                    "rightValue": "messenger",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Messenger"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "c3000000-0009-4000-8000-000000000009",
+      "name": "Send Telegram Message",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        1760,
+        120
+      ],
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://api.telegram.org/bot' + $json.telegram_bot_token + '/sendMessage' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"chat_id\": \"{{ $json.external_user_id }}\",\n  \"text\": {{ JSON.stringify($json.message_text) }}\n}",
+        "options": {}
+      }
+    },
+    {
+      "id": "c3000000-0010-4000-8000-000000000010",
+      "name": "Send Messenger Message",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        1760,
+        320
+      ],
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v21.0/me/messages",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "access_token",
+              "value": "={{ $json.messenger_page_token }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"recipient\": {\n    \"id\": \"{{ $json.external_user_id }}\"\n  },\n  \"message\": {\n    \"text\": {{ JSON.stringify($json.message_text) }}\n  }\n}",
+        "options": {}
+      }
+    },
+    {
+      "id": "c3000000-0011-4000-8000-000000000011",
+      "name": "Return Channel Delivery Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2080,
+        440
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"success\": false,\n  \"error\": \"Channel API failed to deliver message\",\n  \"details\": {{ JSON.stringify($json.error?.message || $json.message || 'Unknown channel error') }}\n}",
+        "options": {
+          "responseCode": 502
+        }
+      }
+    },
+    {
+      "id": "c3000000-0012-4000-8000-000000000012",
+      "name": "Is Approved Draft?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2080,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-wf3-approved-draft",
+              "leftValue": "={{ $('Prepare & Validate Dispatch').item.json.action }}",
+              "rightValue": "approve_draft",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "c3000000-0013-4000-8000-000000000013",
+      "name": "Mark Draft Sent & Update Conv",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        2360,
+        100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH updated_msg AS (\n  UPDATE public.messages\n  SET\n    content = $2,\n    status = 'SENT'::\"MessageStatus\",\n    \"externalMessageId\" = NULLIF($3, '')\n  WHERE id = $1\n    AND \"conversationId\" = $4\n  RETURNING id AS message_id, \"externalMessageId\" AS external_message_id\n),\nupdated_conv AS (\n  UPDATE public.conversations\n  SET\n    \"lastMessageAt\" = NOW(),\n    \"followupCount\" = CASE WHEN $5::boolean = true THEN COALESCE(\"followupCount\", 0) + 1 ELSE \"followupCount\" END,\n    \"lastFollowupAt\" = CASE WHEN $5::boolean = true THEN NOW() ELSE \"lastFollowupAt\" END,\n    \"updatedAt\" = NOW()\n  WHERE id = $4\n  RETURNING \"aiPaused\" AS ai_paused\n)\nSELECT\n  m.message_id,\n  m.external_message_id,\n  c.ai_paused\nFROM updated_msg m\nCROSS JOIN updated_conv c;",
+        "options": {
+          "queryReplacement": "={{ [\n  $('Prepare & Validate Dispatch').item.json.existing_message_id,\n  $('Prepare & Validate Dispatch').item.json.message_text,\n  String($json.result?.message_id || $json.message_id || ''),\n  $('Prepare & Validate Dispatch').item.json.conversation_id,\n  $('Prepare & Validate Dispatch').item.json.is_followup\n] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "kIqnimgU6oN5qAnX",
+          "name": "Postgres (Read/Write)"
+        }
+      }
+    },
+    {
+      "id": "c3000000-0014-4000-8000-000000000014",
+      "name": "Log Human Reply & Pause AI",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        2360,
+        300
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH inserted_msg AS (\n  INSERT INTO public.messages (\"conversationId\", sender, content, \"contentType\", status, \"externalMessageId\")\n  VALUES ($1, 'HUMAN'::\"MessageSender\", $2, 'text', 'SENT'::\"MessageStatus\", NULLIF($3, ''))\n  RETURNING id AS message_id, \"externalMessageId\" AS external_message_id\n),\nupdated_conv AS (\n  UPDATE public.conversations\n  SET\n    \"aiPaused\" = CASE WHEN $4::boolean = true THEN true ELSE \"aiPaused\" END,\n    \"lastMessageAt\" = NOW(),\n    \"updatedAt\" = NOW()\n  WHERE id = $1\n  RETURNING \"aiPaused\" AS ai_paused\n)\nSELECT\n  m.message_id,\n  m.external_message_id,\n  c.ai_paused\nFROM inserted_msg m\nCROSS JOIN updated_conv c;",
+        "options": {
+          "queryReplacement": "={{ [\n  $('Prepare & Validate Dispatch').item.json.conversation_id,\n  $('Prepare & Validate Dispatch').item.json.message_text,\n  String($json.result?.message_id || $json.message_id || ''),\n  $('Prepare & Validate Dispatch').item.json.should_pause_ai\n] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "kIqnimgU6oN5qAnX",
+          "name": "Postgres (Read/Write)"
+        }
+      }
+    },
+    {
+      "id": "c3000000-0015-4000-8000-000000000015",
+      "name": "Return Dispatch Success",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2660,
+        200
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"success\": true,\n  \"message_id\": \"{{ $json.message_id }}\",\n  \"external_message_id\": \"{{ $json.external_message_id }}\",\n  \"ai_paused\": {{ $json.ai_paused }}\n}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Outbound Dispatch Webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify Internal API Secret",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Internal API Secret": {
+      "main": [
+        [
+          {
+            "node": "Load Dispatch Context",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject Unauthorized",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Dispatch Context": {
+      "main": [
+        [
+          {
+            "node": "Prepare & Validate Dispatch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare & Validate Dispatch": {
+      "main": [
+        [
+          {
+            "node": "Is Dispatch Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Dispatch Valid?": {
+      "main": [
+        [
+          {
+            "node": "Route Outbound Channel",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Validation Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Outbound Channel": {
+      "main": [
+        [
+          {
+            "node": "Send Telegram Message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Messenger Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Telegram Message": {
+      "main": [
+        [
+          {
+            "node": "Is Approved Draft?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Channel Delivery Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Messenger Message": {
+      "main": [
+        [
+          {
+            "node": "Is Approved Draft?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Channel Delivery Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Approved Draft?": {
+      "main": [
+        [
+          {
+            "node": "Mark Draft Sent & Update Conv",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Human Reply & Pause AI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Draft Sent & Update Conv": {
+      "main": [
+        [
+          {
+            "node": "Return Dispatch Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Human Reply & Pause AI": {
+      "main": [
+        [
+          {
+            "node": "Return Dispatch Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": true
+  },
+  "tags": [],
+  "meta": null
+}

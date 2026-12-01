@@ -1,9 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { useTranslation, Trans } from 'react-i18next';
-// import { useNavigate } from 'react-router-dom';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import { BarChart, Bar, PieChart, Pie, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, Cell } from 'recharts';
+import { useTranslation } from 'react-i18next';
+import api from '../services/api';
+import AssistantResponsePanel from './AssistantResponsePanel';
 import CustomSelect from '../components/CustomSelect';
 import { Layers } from 'lucide-react';
 
@@ -266,56 +264,24 @@ const AIAgentChat = () => {
         setLoading(true);
 
         try {
-            console.log('📤 Sending amended request to backend:', textToSend);
-
-            // Call our backend API which proxies to MicroMind Core
-            const token = localStorage.getItem('token');
-            const response = await fetch(
-                "http://localhost:3000/api/v1/ai/chat/micromind",
-                {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                        "Authorization": `Bearer ${token}`
-                    },
-                    body: JSON.stringify({
-                        question: textToSend,
-                        chatflowId: getChatflowId(taskContext)
-                    })
-                }
-            );
-
-            console.log('📥 Backend response status:', response.status);
-
-            if (!response.ok) {
-                let errorMessage = `API request failed with status ${response.status}`;
-                try {
-                    const errorData = await response.json();
-                    console.error('Error response data:', errorData);
-                    errorMessage = errorData.message || errorData.error || errorMessage;
-                } catch (e) {
-                    console.error('Error parsing error response:', e);
-                    const errorText = await response.text();
-                    console.error('Error response text:', errorText);
-                    if (errorText) errorMessage = errorText;
-                }
-                throw new Error(errorMessage);
-            }
-
-            const result = await response.json();
-            console.log('✅ Backend Response:', result);
+            // Route chat through Express -> n8n WF5 (Owner AI Assistant)
+            const { data: result } = await api.post('/v1/ai/chat/owner-assistant', {
+                query: textToSend,
+                question: textToSend,
+                session_id: sessionId,
+            });
 
             // Extract the AI response text
-            const aiResponseText = result.text || result.answer || result.response || '';
+            const aiResponseText = result?.reply || result?.text || result?.answer || result?.response || '';
 
-            // Process artifacts - URLs are already backend proxy URLs
+            // Process artifacts if returned
             let messageArtifacts = [];
-            if (result.artifacts && Array.isArray(result.artifacts)) {
+            if (result?.artifacts && Array.isArray(result.artifacts)) {
+                const apiOrigin = (import.meta.env.VITE_API_URL || 'http://localhost:3000/api').replace(/\/api\/?$/, '');
                 messageArtifacts = result.artifacts.map(artifact => {
-                    // Convert relative URL to absolute backend URL if needed
                     let artifactUrl = artifact.url;
                     if (artifactUrl && !artifactUrl.startsWith('http')) {
-                        artifactUrl = `http://localhost:3000${artifactUrl}`;
+                        artifactUrl = `${apiOrigin}${artifactUrl}`;
                     }
                     return {
                         ...artifact,
@@ -323,9 +289,8 @@ const AIAgentChat = () => {
                     };
                 });
             }
-            console.log('✅ Processed artifacts:', messageArtifacts);
 
-            // Update messages with confirmed user message and AI response
+            // Update messages with confirmed user message and structured WF5 AI response
             setMessages(prev => {
                 const filtered = prev.filter(m => m.id !== tempId);
                 return [...filtered,
@@ -339,6 +304,12 @@ const AIAgentChat = () => {
                     id: `ai-${Date.now()}`,
                     sender: 'ai',
                     text: aiResponseText || t('aiChat.messages.visualization'),
+                    reply: aiResponseText || t('aiChat.messages.visualization'),
+                    mode: result?.mode || null,
+                    sql_executed: result?.sql_executed || null,
+                    chart: result?.chart || null,
+                    recommended_actions: Array.isArray(result?.recommended_actions) ? result.recommended_actions : [],
+                    source: result?.source || 'n8n-wf5',
                     artifacts: messageArtifacts,
                     timestamp: new Date().toISOString()
                 }
@@ -347,22 +318,22 @@ const AIAgentChat = () => {
 
         } catch (error) {
             console.error('Failed to send message', error);
-
-            // Extract a user-friendly error message
+            const rawMessage = error?.response?.data?.error || error?.response?.data?.message || error?.message || '';
             let userMessage = t('aiChat.messages.error');
 
-            if (error.message.includes('500')) {
+            if (String(rawMessage).includes('500') || error?.response?.status === 500) {
                 userMessage = `⚠️ ${t('aiChat.messages.serverError')}`;
-            } else if (error.message.includes('Failed to fetch') || error.message.includes('NetworkError')) {
+            } else if (String(rawMessage).includes('Network Error') || String(rawMessage).includes('Failed to fetch')) {
                 userMessage = `⚠️ ${t('aiChat.messages.networkError')}`;
-            } else if (error.message) {
-                userMessage = `⚠️ Error: ${error.message}`;
+            } else if (rawMessage) {
+                userMessage = `⚠️ Error: ${rawMessage}`;
             }
 
             setMessages(prev => [...prev, {
                 id: Date.now(),
                 sender: 'ai',
                 text: userMessage,
+                reply: userMessage,
                 timestamp: new Date().toISOString(),
                 isError: true
             }]);
@@ -740,7 +711,7 @@ const AIAgentChat = () => {
                 {!currentSessionId ? (
                     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}>
                         <div style={{ marginBottom: '1.5rem' }}>
-                            <img src="/assets/logo.png" alt="MicroMind Logo" style={{ width: '64px', height: '64px', objectFit: 'contain' }} />
+                            <img src="/assets/logo.png" alt="LeadFlow AI Logo" style={{ width: '64px', height: '64px', objectFit: 'contain' }} />
                         </div>
                         <h2 style={{ color: 'var(--text-primary)', marginBottom: '0.5rem' }}>{t('aiChat.welcome.title')}</h2>
                         <p style={{ marginBottom: '2rem', textAlign: 'center' }}>
@@ -883,75 +854,10 @@ const AIAgentChat = () => {
                                                         </div>
                                                     )}
 
-                                                    <ReactMarkdown
-                                                        remarkPlugins={[remarkGfm]}
-                                                        components={{
-                                                            table: ({ ...props }) => (
-                                                                <table style={{
-                                                                    width: '100%',
-                                                                    borderCollapse: 'collapse',
-                                                                    marginTop: '0.5rem',
-                                                                    marginBottom: '0.5rem',
-                                                                    fontSize: '0.9rem'
-                                                                }} {...props} />
-                                                            ),
-                                                            thead: ({ ...props }) => (
-                                                                <thead style={{
-                                                                    backgroundColor: 'var(--bg-hover)',
-                                                                    borderBottom: '2px solid var(--border)'
-                                                                }} {...props} />
-                                                            ),
-                                                            th: ({ ...props }) => (
-                                                                <th style={{
-                                                                    padding: '0.75rem',
-                                                                    textAlign: 'left',
-                                                                    fontWeight: '600',
-                                                                    color: 'var(--text-muted)',
-                                                                    borderBottom: '1px solid var(--border)'
-                                                                }} {...props} />
-                                                            ),
-                                                            td: ({ ...props }) => (
-                                                                <td style={{
-                                                                    padding: '0.75rem',
-                                                                    borderBottom: '1px solid var(--border)',
-                                                                    color: 'var(--text-primary)'
-                                                                }} {...props} />
-                                                            ),
-                                                            tr: ({ ...props }) => (
-                                                                <tr style={{
-                                                                    borderBottom: '1px solid var(--border)'
-                                                                }} {...props} />
-                                                            ),
-                                                            code: ({ inline, ...props }) => (
-                                                                inline ?
-                                                                    <code style={{
-                                                                        backgroundColor: 'var(--bg-hover)',
-                                                                        padding: '0.2rem 0.4rem',
-                                                                        borderRadius: '4px',
-                                                                        fontSize: '0.9em',
-                                                                        color: '#E6B84D'
-                                                                    }} {...props} /> :
-                                                                    <code style={{
-                                                                        display: 'block',
-                                                                        backgroundColor: '#1e293b',
-                                                                        color: '#e2e8f0',
-                                                                        padding: '1rem',
-                                                                        borderRadius: '8px',
-                                                                        overflowX: 'auto',
-                                                                        marginTop: '0.5rem',
-                                                                        marginBottom: '0.5rem'
-                                                                    }} {...props} />
-                                                            ),
-                                                            p: ({ ...props }) => (
-                                                                <p style={{ margin: '0.5rem 0' }} {...props} />
-                                                            ),
-                                                            strong: ({ ...props }) => (
-                                                                <strong style={{ fontWeight: '600', color: '#E6B84D' }} {...props} />
-                                                            )
-                                                        }}
-                                                    >
-                                                        {msg.text}
-                                                    </ReactMarkdown>
+                                                    <AssistantResponsePanel
+                                                        response={msg}
+                                                        onActionClick={(actionText) => handleSendMessage(null, actionText)}
+                                                    />
                                                 </>
                                             ) : (
                                                 msg.text
@@ -969,7 +875,7 @@ const AIAgentChat = () => {
                                     <div style={{ width: '32px', height: '32px', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                                         <img
                                             src="/assets/logo.png"
-                                            alt="MicroMind Logo"
+                                            alt="LeadFlow AI Logo"
                                             style={{
                                                 width: '100%',
                                                 height: '100%',

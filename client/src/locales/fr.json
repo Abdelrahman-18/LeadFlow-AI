@@ -369,7 +369,7 @@
         }
     },
     "campus": {
-        "heroTitle": "MicroMind Campus",
+        "heroTitle": "LeadFlow Académie",
         "heroSubtitle": "Apprenez à construire avec l'IA — que vous soyez étudiant découvrant les agents intelligents, développeur cherchant à progresser, ou fondateur lançant votre prochaine aventure.",
         "sectionTitle": "Ce que vous obtiendrez du Campus",
         "sectionSubtitle": "Trois parcours ciblés, chacun conçu pour vous faire passer de l'apprentissage à la création de vrais produits.",
@@ -399,7 +399,7 @@
                 "bullet1": "Créez des applications prêtes pour la production à une vitesse sans précédent",
                 "bullet2": "Maîtrisez les workflows de développement assistés par l'IA",
                 "bullet3": "Compétences full stack : React, Node.js, PostgreSQL",
-                "bullet4": "Déployez de vrais produits SAAS avec le template MicroMind"
+                "bullet4": "Déployez de vrais produits SAAS avec LeadFlow AI"
             },
             "founder": {
                 "title": "Parcours Rapide Fondateur",
@@ -414,7 +414,7 @@
     },
     "docs": {
         "heroTitle": "Documentation",
-        "heroSubtitle": "Tout ce dont vous avez besoin pour déployer, étendre et maîtriser le Template MicroMind Base SAAS.",
+        "heroSubtitle": "Tout ce dont vous avez besoin pour déployer, étendre et maîtriser LeadFlow AI.",
         "searchPlaceholder": "Rechercher dans la documentation...",
         "backToHub": "Tous les docs",
         "breadcrumbHub": "Docs",
@@ -436,7 +436,7 @@
             "backendSdk": "SDK Backend",
             "backendSdkDesc": "SDK serveur avec 9 services, middleware, contrôleurs et utilitaires base de données.",
             "aiIntegration": "Intégration IA",
-            "aiIntegrationDesc": "Agents MicroMind Core AI, configuration Co-Pilot et patterns d'orchestration.",
+            "aiIntegrationDesc": "Workflows LeadFlow AI Engine (WF1-WF5), configuration Co-Pilot et patterns d'orchestration.",
             "saasFeatures": "Fonctionnalités SAAS",
             "saasFeaturesDesc": "Multi-tenant, abonnements, quotas, gestion d'équipe et facturation.",
             "deployment": "Déploiement",

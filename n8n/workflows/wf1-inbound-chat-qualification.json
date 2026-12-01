@@ -1,0 +1,949 @@
+{
+  "id": "p3U0iFeYbkHJglOK",
+  "name": "WF1 - Inbound Chat & Qualification Engine",
+  "active": true,
+  "versionId": "8e9e8e64-bf1c-4c89-9887-13b2fd690219",
+  "nodes": [
+    {
+      "id": "a1000000-0001-4000-8000-000000000001",
+      "name": "Telegram Inbound Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        160,
+        140
+      ],
+      "webhookId": "b1000000-0001-4000-8000-000000000001",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "inbound-telegram",
+        "responseMode": "onReceived",
+        "options": {}
+      }
+    },
+    {
+      "id": "a1000000-0002-4000-8000-000000000002",
+      "name": "Messenger Inbound Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        160,
+        420
+      ],
+      "webhookId": "b1000000-0002-4000-8000-000000000002",
+      "parameters": {
+        "multipleMethods": true,
+        "httpMethod": [
+          "GET",
+          "POST"
+        ],
+        "path": "inbound-messenger",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "a1000000-0003-4000-8000-000000000003",
+      "name": "Verify Meta Token",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        320
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-meta-mode",
+              "leftValue": "={{ $json.query['hub.mode'] }}",
+              "rightValue": "subscribe",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            },
+            {
+              "id": "cond-meta-verify-token",
+              "leftValue": "={{ $json.query['hub.verify_token'] }}",
+              "rightValue": "={{ $env.META_VERIFY_TOKEN || 'leadflow_verify_token' }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a1000000-0004-4000-8000-000000000004",
+      "name": "Return Meta Challenge",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        720,
+        240
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.query['hub.challenge'] }}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/plain"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "a1000000-0005-4000-8000-000000000005",
+      "name": "Reject Meta Verify",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        720,
+        380
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "Forbidden",
+        "options": {
+          "responseCode": 403
+        }
+      }
+    },
+    {
+      "id": "a1000000-0006-4000-8000-000000000006",
+      "name": "Acknowledge Meta 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        440,
+        540
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "EVENT_RECEIVED",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "a1000000-0007-4000-8000-000000000007",
+      "name": "Filter Valid Messenger Text",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        720,
+        540
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-msg-text-not-empty",
+              "leftValue": "={{ $json.body.entry?.[0]?.messaging?.[0]?.message?.text }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "cond-msg-not-echo",
+              "leftValue": "={{ $json.body.entry?.[0]?.messaging?.[0]?.message?.is_echo || false }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "notEquals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a1000000-0008-4000-8000-000000000008",
+      "name": "Normalize Inbound Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1020,
+        340
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const body = $json.body || {};\nconst query = $json.query || {};\n\n// Case 1: Telegram payload\nif (body.message && body.message.chat) {\n  const text = (body.message.text || '').trim();\n  if (!text) return []; // Ignore stickers, photos without captions, join events\n  const firstName = body.message.from?.first_name || '';\n  const lastName = body.message.from?.last_name || '';\n  return [{\n    json: {\n      channel: 'TELEGRAM',\n      channel_lower: 'telegram',\n      org_lookup_key: query.organization_id || query.tenant_id || 'default-tenant',\n      external_user_id: String(body.message.chat.id),\n      customer_name: `${firstName} ${lastName}`.trim() || body.message.from?.username || 'Telegram User',\n      message_text: text,\n      external_message_id: String(body.message.message_id || '')\n    }\n  }];\n}\n\n// Case 2: Facebook Messenger payload\nif (body.entry && body.entry[0]?.messaging?.[0]) {\n  const entry = body.entry[0];\n  const event = entry.messaging[0];\n  const text = (event.message?.text || '').trim();\n  if (!text || event.message?.is_echo) return [];\n  return [{\n    json: {\n      channel: 'MESSENGER',\n      channel_lower: 'messenger',\n      org_lookup_key: query.organization_id || query.tenant_id || String(entry.id),\n      external_user_id: String(event.sender.id),\n      customer_name: 'Messenger Customer',\n      message_text: text,\n      external_message_id: String(event.message?.mid || '')\n    }\n  }];\n}\n\nreturn [];"
+      }
+    },
+    {
+      "id": "a1000000-0009-4000-8000-000000000009",
+      "name": "Get Tenant & Upsert Conversation",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1280,
+        340
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH matched_org AS (\n  SELECT\n    id AS organization_id,\n    name AS organization_name,\n    \"systemPrompt\" AS system_prompt,\n    \"autonomyMode\" AS autonomy_mode,\n    \"telegramBotToken\" AS telegram_bot_token,\n    \"messengerPageToken\" AS messenger_page_token\n  FROM public.organizations\n  WHERE id = $1\n     OR slug = $1\n     OR \"messengerPageId\" = $1\n  LIMIT 1\n),\nupserted_customer AS (\n  INSERT INTO public.customers (\"organizationId\", channel, \"externalId\", name, \"lastSeenAt\", \"updatedAt\")\n  SELECT organization_id, $2::\"Channel\", $3, $4, NOW(), NOW()\n  FROM matched_org\n  ON CONFLICT (\"organizationId\", channel, \"externalId\")\n  DO UPDATE SET\n    name = COALESCE(NULLIF(EXCLUDED.name, 'Messenger Customer'), public.customers.name),\n    \"lastSeenAt\" = NOW(),\n    \"updatedAt\" = NOW()\n  RETURNING id AS customer_id, metadata AS customer_profile\n),\nupserted_conv AS (\n  INSERT INTO public.conversations (\"organizationId\", \"customerId\", channel, \"channelThreadId\", status, \"lastMessageAt\", \"updatedAt\")\n  SELECT o.organization_id, cust.customer_id, $2::\"Channel\", $3, 'ACTIVE'::\"ConversationStatus\", NOW(), NOW()\n  FROM matched_org o\n  CROSS JOIN upserted_customer cust\n  ON CONFLICT (\"organizationId\", channel, \"channelThreadId\")\n  DO UPDATE SET\n    \"customerId\" = EXCLUDED.\"customerId\",\n    \"lastMessageAt\" = NOW(),\n    \"updatedAt\" = NOW()\n  RETURNING id AS conversation_id, \"aiPaused\" AS ai_paused\n)\nSELECT\n  o.organization_id,\n  o.organization_name,\n  o.system_prompt,\n  o.autonomy_mode,\n  o.telegram_bot_token,\n  o.messenger_page_token,\n  cust.customer_id,\n  c.conversation_id,\n  c.ai_paused,\n  COALESCE(l.status::text, 'NEW') AS pipeline_stage,\n  COALESCE(l.\"leadScore\", 0) AS intent_score,\n  COALESCE(l.sentiment, 'neutral') AS sentiment,\n  COALESCE(cust.customer_profile, '{}'::jsonb) AS customer_profile\nFROM matched_org o\nCROSS JOIN upserted_customer cust\nCROSS JOIN upserted_conv c\nLEFT JOIN public.leads l ON l.\"conversationId\" = c.conversation_id;",
+        "options": {
+          "queryReplacement": "={{ [$('Normalize Inbound Payload').item.json.org_lookup_key, $('Normalize Inbound Payload').item.json.channel, $('Normalize Inbound Payload').item.json.external_user_id, $('Normalize Inbound Payload').item.json.customer_name] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "kIqnimgU6oN5qAnX",
+          "name": "Postgres (Read/Write)"
+        }
+      }
+    },
+    {
+      "id": "a1000000-0010-4000-8000-000000000010",
+      "name": "Log Inbound Message",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1540,
+        340
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO public.messages (\"conversationId\", sender, content, \"contentType\", status, \"externalMessageId\")\nVALUES ($1, 'CUSTOMER'::\"MessageSender\", $2, 'text', 'RECEIVED'::\"MessageStatus\", NULLIF($3, ''))\nRETURNING id AS inbound_message_id;",
+        "options": {
+          "queryReplacement": "={{ [$('Get Tenant & Upsert Conversation').item.json.conversation_id, $('Normalize Inbound Payload').item.json.message_text, $('Normalize Inbound Payload').item.json.external_message_id] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "kIqnimgU6oN5qAnX",
+          "name": "Postgres (Read/Write)"
+        }
+      }
+    },
+    {
+      "id": "a1000000-0011-4000-8000-000000000011",
+      "name": "Lead Intelligence Chain",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.5,
+      "position": [
+        1800,
+        340
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "=Customer Name: {{ $('Normalize Inbound Payload').item.json.customer_name }}\nChannel: {{ $('Normalize Inbound Payload').item.json.channel }}\nCurrent Pipeline Stage: {{ $('Get Tenant & Upsert Conversation').item.json.pipeline_stage || 'NEW' }}\nCustomer Profile: {{ JSON.stringify($('Get Tenant & Upsert Conversation').item.json.customer_profile || {}) }}\nLatest Customer Message:\n{{ $('Normalize Inbound Payload').item.json.message_text }}",
+        "hasOutputParser": true,
+        "messages": {
+          "messageValues": [
+            {
+              "type": "SystemMessagePromptTemplate",
+              "message": "You are LeadFlow AI's Lead Qualification & Triage Engine. Analyze the customer's latest message and context. Classify sentiment, identify primary intent, score buying intent from 0 to 100, and choose the best CRM pipeline_stage using exact uppercase values (NEW, QUALIFYING, QUALIFIED, NEGOTIATING, CONVERTED, LOST). Set needs_human to true ONLY if the customer explicitly asks for a human/manager, expresses strong anger or a complaint/refund dispute, or requests a custom high-ticket/wholesale deal that requires owner approval. Return strict JSON matching the schema."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "a1000000-0012-4000-8000-000000000012",
+      "name": "OpenRouter - Triage (0.1)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [
+        1760,
+        580
+      ],
+      "credentials": {
+        "openRouterApi": {
+          "id": "pfZXd4xsNBfNl3kf",
+          "name": "OpenRouter account"
+        }
+      },
+      "parameters": {
+        "model": "nvidia/nemotron-3.5-super-vl:free",
+        "options": {
+          "temperature": 0.1
+        }
+      }
+    },
+    {
+      "id": "a1000000-0013-4000-8000-000000000013",
+      "name": "Qualification JSON Parser",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.2,
+      "position": [
+        1940,
+        580
+      ],
+      "parameters": {
+        "schemaType": "fromJson",
+        "jsonSchemaExample": "{\n  \"sentiment\": \"positive\",\n  \"primary_intent\": \"pricing_inquiry\",\n  \"intent_score\": 82,\n  \"pipeline_stage\": \"QUALIFIED\",\n  \"needs_human\": false,\n  \"escalation_reason\": null,\n  \"insight_summary\": \"Customer asked for pricing and shipping speed.\"\n}"
+      }
+    },
+    {
+      "id": "a1000000-0014-4000-8000-000000000014",
+      "name": "Update CRM & Log Insights",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        2160,
+        340
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH upserted_lead AS (\n  INSERT INTO public.leads (\"organizationId\", \"customerId\", \"conversationId\", \"leadScore\", intent, sentiment, status, source, \"updatedAt\")\n  VALUES ($7, $10, $1, $4::int, $3, $2, $5::\"LeadStatus\", $11::\"Channel\", NOW())\n  ON CONFLICT (\"conversationId\")\n  DO UPDATE SET\n    \"leadScore\" = EXCLUDED.\"leadScore\",\n    intent = EXCLUDED.intent,\n    sentiment = EXCLUDED.sentiment,\n    status = EXCLUDED.status,\n    \"updatedAt\" = NOW()\n  RETURNING id AS lead_id, status::text AS pipeline_stage, \"leadScore\" AS intent_score\n),\nupdated_conv AS (\n  UPDATE public.conversations\n  SET\n    \"aiPaused\" = CASE WHEN $6::boolean = true THEN true ELSE \"aiPaused\" END,\n    \"updatedAt\" = NOW()\n  WHERE id = $1\n  RETURNING id AS conversation_id, \"aiPaused\" AS ai_paused\n),\ninserted_action AS (\n  INSERT INTO public.ai_actions (\"organizationId\", \"conversationId\", \"customerId\", \"actionType\", \"riskLevel\", title, summary, \"isRead\", input, status, \"requiresApproval\", \"updatedAt\")\n  SELECT\n    $7,\n    $1,\n    $10,\n    CASE WHEN $6::boolean = true THEN 'human_escalation' ELSE 'hot_lead' END,\n    CASE WHEN $6::boolean = true THEN 'HIGH'::\"RiskLevel\" ELSE 'MEDIUM'::\"RiskLevel\" END,\n    CASE WHEN $6::boolean = true THEN 'Human Takeover Required' ELSE 'High-Intent Lead Detected' END,\n    COALESCE($8, $9),\n    false,\n    jsonb_build_object(\n      'intent_score', $4::int,\n      'pipeline_stage', $5,\n      'sentiment', $2,\n      'primary_intent', $3,\n      'needs_human', $6::boolean\n    ),\n    'PENDING'::\"ActionStatus\",\n    COALESCE($6::boolean, false),\n    NOW()\n  WHERE $6::boolean = true OR $4::int >= 80\n)\nSELECT\n  c.conversation_id,\n  c.ai_paused,\n  l.pipeline_stage,\n  l.intent_score\nFROM updated_conv c\nCROSS JOIN upserted_lead l;",
+        "options": {
+          "queryReplacement": "={{ [\n  $('Get Tenant & Upsert Conversation').item.json.conversation_id,\n  $json.output.sentiment || 'neutral',\n  $json.output.primary_intent || null,\n  Math.round(Number($json.output.intent_score) || 0),\n  ({ NEW: 'NEW', QUALIFYING: 'QUALIFYING', ENGAGED: 'QUALIFYING', QUALIFIED: 'QUALIFIED', NEGOTIATING: 'NEGOTIATING', CONVERTED: 'CONVERTED', WON: 'CONVERTED', LOST: 'LOST' }[String($json.output.pipeline_stage || 'NEW').trim().toUpperCase()] || 'NEW'),\n  Boolean($json.output.needs_human),\n  $('Get Tenant & Upsert Conversation').item.json.organization_id,\n  $json.output.escalation_reason || null,\n  $json.output.insight_summary || 'Lead update',\n  $('Get Tenant & Upsert Conversation').item.json.customer_id,\n  $('Normalize Inbound Payload').item.json.channel\n] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "kIqnimgU6oN5qAnX",
+          "name": "Postgres (Read/Write)"
+        }
+      }
+    },
+    {
+      "id": "a1000000-0015-4000-8000-000000000015",
+      "name": "Should AI Reply?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2420,
+        340
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-ai-not-paused",
+              "leftValue": "={{ $json.ai_paused }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a1000000-0016-4000-8000-000000000016",
+      "name": "Inbound Sales Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        2720,
+        320
+      ],
+      "parameters": {
+        "agent": "toolsAgent",
+        "promptType": "define",
+        "text": "={{ $('Normalize Inbound Payload').item.json.message_text }}",
+        "options": {
+          "systemMessage": "={{ ($('Get Tenant & Upsert Conversation').item.json.system_prompt || 'You are an autonomous AI sales assistant for this business.') + '\\n\\nSTRICT RULES:\\n- Always search business_knowledge_base before answering questions about products, pricing, availability, shipping, or policies.\\n- Reply concisely and naturally in the exact language the customer used (English or Egyptian Arabic).\\n- Never invent prices, discounts, or policies that are not in the knowledge base.\\n- Current lead context: Stage=' + $('Lead Intelligence Chain').item.json.output.pipeline_stage + ', Intent Score=' + $('Lead Intelligence Chain').item.json.output.intent_score + '/100, Sentiment=' + $('Lead Intelligence Chain').item.json.output.sentiment + '.' }}"
+        }
+      }
+    },
+    {
+      "id": "a1000000-0017-4000-8000-000000000017",
+      "name": "OpenRouter - Sales Reply (0.5)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [
+        2640,
+        580
+      ],
+      "credentials": {
+        "openRouterApi": {
+          "id": "pfZXd4xsNBfNl3kf",
+          "name": "OpenRouter account"
+        }
+      },
+      "parameters": {
+        "model": "nvidia/nemotron-3.5-super-vl:free",
+        "options": {
+          "temperature": 0.5
+        }
+      }
+    },
+    {
+      "id": "a1000000-0018-4000-8000-000000000018",
+      "name": "Conversation Memory",
+      "type": "@n8n/n8n-nodes-langchain.memoryPostgresChat",
+      "typeVersion": 1.3,
+      "position": [
+        2800,
+        580
+      ],
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ 'conv_' + $('Get Tenant & Upsert Conversation').item.json.conversation_id }}",
+        "tableName": "n8n_chat_histories",
+        "contextWindowLength": 10
+      },
+      "credentials": {
+        "postgres": {
+          "id": "kIqnimgU6oN5qAnX",
+          "name": "Postgres (Read/Write)"
+        }
+      }
+    },
+    {
+      "id": "a1000000-0019-4000-8000-000000000019",
+      "name": "Business Knowledge Base",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreSupabase",
+      "typeVersion": 1,
+      "position": [
+        2980,
+        580
+      ],
+      "parameters": {
+        "mode": "retrieve-as-tool",
+        "toolName": "business_knowledge_base",
+        "toolDescription": "Search this business's official product catalog, pricing, FAQs, shipping rules, and return policies before answering customer questions.",
+        "tableName": {
+          "__rl": true,
+          "value": "knowledge_base",
+          "mode": "id"
+        },
+        "topK": 5,
+        "options": {
+          "queryName": "match_documents",
+          "metadata": {
+            "metadataValues": [
+              {
+                "name": "organization_id",
+                "value": "={{ $('Get Tenant & Upsert Conversation').item.json.organization_id }}"
+              }
+            ]
+          }
+        }
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "cCbMjjOeofIJEws0",
+          "name": "Supabase API credential"
+        }
+      }
+    },
+    {
+      "id": "a1000000-0020-4000-8000-000000000020",
+      "name": "Embeddings OpenAI",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1.1,
+      "position": [
+        3020,
+        780
+      ],
+      "parameters": {
+        "model": "={{ 'nvidia/nemotron-3.5-embed-1b:free' }}",
+        "options": {
+          "dimensions": 1536
+        }
+      },
+      "credentials": {
+        "openAiApi": {
+          "id": "bKryMzcAW2bUNjy2",
+          "name": "OpenAi account"
+        }
+      }
+    },
+    {
+      "id": "a1000000-0021-4000-8000-000000000021",
+      "name": "Is Autopilot Enabled?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3120,
+        320
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-autopilot",
+              "leftValue": "={{ $('Get Tenant & Upsert Conversation').item.json.autonomy_mode }}",
+              "rightValue": "autopilot",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a1000000-0022-4000-8000-000000000022",
+      "name": "Save Pending Approval Draft",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        3400,
+        480
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO public.messages (\"conversationId\", sender, content, \"contentType\", status)\nVALUES ($1, 'AI'::\"MessageSender\", $2, 'text', 'PENDING_APPROVAL'::\"MessageStatus\")\nRETURNING id AS draft_message_id;",
+        "options": {
+          "queryReplacement": "={{ [$('Get Tenant & Upsert Conversation').item.json.conversation_id, $('Inbound Sales Agent').item.json.output] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "kIqnimgU6oN5qAnX",
+          "name": "Postgres (Read/Write)"
+        }
+      }
+    },
+    {
+      "id": "a1000000-0023-4000-8000-000000000023",
+      "name": "Log Sent AI Message",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        3400,
+        200
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO public.messages (\"conversationId\", sender, content, \"contentType\", status)\nVALUES ($1, 'AI'::\"MessageSender\", $2, 'text', 'SENT'::\"MessageStatus\")\nRETURNING id AS sent_message_id;",
+        "options": {
+          "queryReplacement": "={{ [$('Get Tenant & Upsert Conversation').item.json.conversation_id, $('Inbound Sales Agent').item.json.output] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "kIqnimgU6oN5qAnX",
+          "name": "Postgres (Read/Write)"
+        }
+      }
+    },
+    {
+      "id": "a1000000-0024-4000-8000-000000000024",
+      "name": "Route By Channel",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        3680,
+        200
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "rule-channel-telegram",
+                    "leftValue": "={{ $('Normalize Inbound Payload').item.json.channel_lower }}",
+                    "rightValue": "telegram",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Telegram"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "rule-channel-messenger",
+                    "leftValue": "={{ $('Normalize Inbound Payload').item.json.channel_lower }}",
+                    "rightValue": "messenger",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Messenger"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a1000000-0025-4000-8000-000000000025",
+      "name": "Send Telegram Reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        3980,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://api.telegram.org/bot' + $('Get Tenant & Upsert Conversation').item.json.telegram_bot_token + '/sendMessage' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"chat_id\": \"{{ $('Normalize Inbound Payload').item.json.external_user_id }}\",\n  \"text\": {{ JSON.stringify($('Inbound Sales Agent').item.json.output) }}\n}",
+        "options": {}
+      }
+    },
+    {
+      "id": "a1000000-0026-4000-8000-000000000026",
+      "name": "Send Messenger Reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        3980,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v21.0/me/messages",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "access_token",
+              "value": "={{ $('Get Tenant & Upsert Conversation').item.json.messenger_page_token }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"recipient\": {\n    \"id\": \"{{ $('Normalize Inbound Payload').item.json.external_user_id }}\"\n  },\n  \"message\": {\n    \"text\": {{ JSON.stringify($('Inbound Sales Agent').item.json.output) }}\n  }\n}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Telegram Inbound Webhook": {
+      "main": [
+        [
+          {
+            "node": "Normalize Inbound Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Messenger Inbound Webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify Meta Token",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Acknowledge Meta 200",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Meta Token": {
+      "main": [
+        [
+          {
+            "node": "Return Meta Challenge",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject Meta Verify",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acknowledge Meta 200": {
+      "main": [
+        [
+          {
+            "node": "Filter Valid Messenger Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Valid Messenger Text": {
+      "main": [
+        [
+          {
+            "node": "Normalize Inbound Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Inbound Payload": {
+      "main": [
+        [
+          {
+            "node": "Get Tenant & Upsert Conversation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Tenant & Upsert Conversation": {
+      "main": [
+        [
+          {
+            "node": "Log Inbound Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Inbound Message": {
+      "main": [
+        [
+          {
+            "node": "Lead Intelligence Chain",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter - Triage (0.1)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Lead Intelligence Chain",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Qualification JSON Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Lead Intelligence Chain",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lead Intelligence Chain": {
+      "main": [
+        [
+          {
+            "node": "Update CRM & Log Insights",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update CRM & Log Insights": {
+      "main": [
+        [
+          {
+            "node": "Should AI Reply?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should AI Reply?": {
+      "main": [
+        [
+          {
+            "node": "Inbound Sales Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter - Sales Reply (0.5)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Inbound Sales Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Conversation Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "Inbound Sales Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Business Knowledge Base": {
+      "ai_tool": [
+        [
+          {
+            "node": "Inbound Sales Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings OpenAI": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Business Knowledge Base",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Inbound Sales Agent": {
+      "main": [
+        [
+          {
+            "node": "Is Autopilot Enabled?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Autopilot Enabled?": {
+      "main": [
+        [
+          {
+            "node": "Log Sent AI Message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Save Pending Approval Draft",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Sent AI Message": {
+      "main": [
+        [
+          {
+            "node": "Route By Channel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route By Channel": {
+      "main": [
+        [
+          {
+            "node": "Send Telegram Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Messenger Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": true
+  },
+  "tags": [],
+  "meta": null
+}

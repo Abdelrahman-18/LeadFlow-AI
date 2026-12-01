@@ -2,7 +2,7 @@ import React from 'react';
 import './MMCard.css';
 
 /**
- * MMCard - MicroMind V4 Standard Card
+ * MMCard - LeadFlow V4 Standard Card
  * The fundamental container for the Executive Gold UI.
  * 
  * @param {string} title - The card header title

@@ -140,11 +140,11 @@ const DOC_REGISTRY = [
 ];
 
 /* ─────────────────────── Categories ─────────────────────── */
-/* MicroMind logo as a sized icon component */
-const MicroMindIcon = ({ size = 22 }) => (
+/* LeadFlow AI logo as a sized icon component */
+const LeadFlowIcon = ({ size = 22 }) => (
     <img
         src="/assets/logo.png"
-        alt="MicroMind"
+        alt="LeadFlow AI"
         style={{ width: size, height: size, objectFit: 'contain' }}
     />
 );
@@ -180,7 +180,7 @@ const getCategories = (t) => [
     },
     {
         id: 'ai-integration',
-        icon: MicroMindIcon,
+        icon: LeadFlowIcon,
         titleKey: 'docs.categories.aiIntegration',
         descKey: 'docs.categories.aiIntegrationDesc',
         accentColor: '#E6B84D',
@@ -302,7 +302,7 @@ function DocsPage() {
                     className="docs-quick-link"
                     onClick={() => navigate('/docs/ai-agents')}
                 >
-                    <MicroMindIcon size={14} />
+                    <LeadFlowIcon size={14} />
                     {t('docs.items.aiAgents')}
                 </button>
                 <button

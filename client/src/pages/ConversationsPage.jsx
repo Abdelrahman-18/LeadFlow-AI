@@ -1,11 +1,12 @@
-import { useState, useEffect, useRef } from 'react';
-import { useTranslation } from 'react-i18next';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { supabase } from '../supabaseClient';
+import { useAuth } from '../context/AuthContext';
 import leadflowService from '../services/leadflowService';
+import { getActiveOrganizationId } from '../utils/organization';
 import {
     MessageSquare, Search, User, Loader2, Send, Inbox,
-    Sparkles, ChevronLeft, ChevronRight, PanelLeftClose, PanelLeftOpen,
-    Bot, UserCheck
+    Sparkles, ChevronLeft, ChevronRight, PanelLeftOpen,
+    Bot, UserCheck, PauseCircle, PlayCircle, CheckCircle, Edit3, AlertCircle, X
 } from 'lucide-react';
 
 const STATUS_COLORS = {
@@ -18,274 +19,120 @@ const STATUS_COLORS = {
 const STATUS_OPTIONS = ['ALL', 'ACTIVE', 'PENDING', 'RESOLVED', 'ARCHIVED'];
 
 /**
- * Coherent Mock Conversations & Messages where:
- * - Customer ('customer') is Inbound (Left Side) asking questions
- * - AI Assistant ('ai_assistant') and Sales Rep ('sales_rep') are Outbound (Right Side) providing answers
- */
-const MOCK_CONVERSATIONS = [
-    {
-        id: 'mock-conv-hossam',
-        channel: 'MESSENGER',
-        status: 'ACTIVE',
-        lastMessageAt: new Date(Date.now() - 15 * 60 * 1000).toISOString(),
-        customer: { id: 'cust-hossam', name: 'Hossam Badr', email: 'hossam.b@gmail.com', channel: 'MESSENGER' },
-        lead: { leadScore: 84, buyingIntent: 'VERY_HIGH', potentialRevenue: 6456 },
-        _count: { messages: 9 }
-    },
-    {
-        id: 'mock-conv-karim',
-        channel: 'MESSENGER',
-        status: 'ACTIVE',
-        lastMessageAt: new Date(Date.now() - 48 * 60 * 1000).toISOString(),
-        customer: { id: 'cust-karim', name: 'Karim Naguib', email: 'karim.n@yahoo.com', channel: 'MESSENGER' },
-        lead: { leadScore: 68, buyingIntent: 'MEDIUM', potentialRevenue: 4299 },
-        _count: { messages: 5 }
-    },
-    {
-        id: 'mock-conv-yasmine',
-        channel: 'MESSENGER',
-        status: 'ACTIVE',
-        lastMessageAt: new Date(Date.now() - 2 * 3600 * 1000).toISOString(),
-        customer: { id: 'cust-yasmine', name: 'Yasmine Adel', email: 'yasmine.a@gmail.com', channel: 'MESSENGER' },
-        lead: { leadScore: 91, buyingIntent: 'HIGH', potentialRevenue: 4098 },
-        _count: { messages: 8 }
-    },
-    {
-        id: 'mock-conv-nour',
-        channel: 'MESSENGER',
-        status: 'ACTIVE',
-        lastMessageAt: new Date(Date.now() - 5 * 3600 * 1000).toISOString(),
-        customer: { id: 'cust-nour', name: 'Nour El-Din', email: 'nour.din@hotmail.com', channel: 'MESSENGER' },
-        lead: { leadScore: 55, buyingIntent: 'MEDIUM', potentialRevenue: 3299 },
-        _count: { messages: 4 }
-    },
-    {
-        id: 'mock-conv-dina',
-        channel: 'MESSENGER',
-        status: 'RESOLVED',
-        lastMessageAt: new Date(Date.now() - 26 * 3600 * 1000).toISOString(),
-        customer: { id: 'cust-dina', name: 'Dina El-Shafei', email: 'dina.s@gmail.com', channel: 'MESSENGER' },
-        lead: { leadScore: 40, buyingIntent: 'LOW', potentialRevenue: 0 },
-        _count: { messages: 5 }
-    }
-];
-
-const MOCK_MESSAGES_BY_CUSTOMER = {
-    'Hossam Badr': [
-        {
-            id: 'hb-1',
-            sender: 'customer',
-            content: "Hi! I'm looking for a complete outfit for a wedding next month. Can you help me put something together?",
-            createdAt: new Date(Date.now() - 55 * 60 * 1000).toISOString()
-        },
-        {
-            id: 'hb-2',
-            sender: 'ai_assistant',
-            content: "Absolutely, Hossam! 🎉 I'd love to help you style the perfect wedding outfit. Here are our top formal pieces:\n\n1. Linen Blazer in Beige (EGP 3,299)\n2. Slim Fit Oxford Shirt (EGP 1,299)\n3. Tailored Trousers in Charcoal (EGP 1,599)\n4. Italian Silk Tie Collection (EGP 1,399)\n\nWould you like details on any of these items?",
-            createdAt: new Date(Date.now() - 52 * 60 * 1000).toISOString()
-        },
-        {
-            id: 'hb-3',
-            sender: 'customer',
-            content: 'I want to ask about any red shirts you have — or burgundy options that would match a formal suit?',
-            createdAt: new Date(Date.now() - 45 * 60 * 1000).toISOString()
-        },
-        {
-            id: 'hb-4',
-            sender: 'ai_assistant',
-            content: 'For shirts, our Slim Fit Oxford Shirt is crafted in crisp white and sky blue (100% Egyptian cotton, EGP 1,299). To add a rich red or burgundy statement to your look, our Italian Silk Tie Collection (EGP 1,399) includes a deep burgundy silk tie that pairs effortlessly with a white Oxford shirt and beige blazer.',
-            createdAt: new Date(Date.now() - 43 * 60 * 1000).toISOString()
-        },
-        {
-            id: 'hb-5',
-            sender: 'customer',
-            content: 'That works! What fabric is the Linen Blazer made of?',
-            createdAt: new Date(Date.now() - 35 * 60 * 1000).toISOString()
-        },
-        {
-            id: 'hb-6',
-            sender: 'ai_assistant',
-            content: 'The Linen Blazer (EGP 3,299) is tailored from 100% breathable European flax linen with an unlined construction, making it lightweight, structured, and comfortable for warm-weather weddings.',
-            createdAt: new Date(Date.now() - 33 * 60 * 1000).toISOString()
-        },
-        {
-            id: 'hb-7',
-            sender: 'customer',
-            content: "Sounds amazing. I'll take the Linen Blazer, Oxford shirt, tailored trousers, and the silk tie set. Can I get a 15% bundle discount since I'm buying the full outfit?",
-            createdAt: new Date(Date.now() - 25 * 60 * 1000).toISOString()
-        },
-        {
-            id: 'hb-8',
-            sender: 'ai_assistant',
-            content: 'I can immediately apply a 10% bundle discount, and I have flagged your 15% discount request for our Sales Rep to review and approve right away!',
-            createdAt: new Date(Date.now() - 23 * 60 * 1000).toISOString()
-        },
-        {
-            id: 'hb-9',
-            sender: 'sales_rep',
-            content: 'Hi Hossam! Layla here from the sales team. I just got manager approval for your 15% wedding bundle discount — bringing your total down to EGP 6,456 with complimentary express shipping. Shall I send your payment link?',
-            createdAt: new Date(Date.now() - 15 * 60 * 1000).toISOString()
-        }
-    ],
-    'Karim Naguib': [
-        {
-            id: 'kn-1',
-            sender: 'customer',
-            content: 'Hello, I ordered the Leather Chelsea Boots last week (ORD-2026-00842) and wanted to check on the shipping status.',
-            createdAt: new Date(Date.now() - 90 * 60 * 1000).toISOString()
-        },
-        {
-            id: 'kn-2',
-            sender: 'ai_assistant',
-            content: 'Hello Karim! Your order (ORD-2026-00842) for the tan Leather Chelsea Boots is in final quality inspection and will dispatch tomorrow morning via express courier.',
-            createdAt: new Date(Date.now() - 85 * 60 * 1000).toISOString()
-        },
-        {
-            id: 'kn-3',
-            sender: 'customer',
-            content: 'Great, thank you! Do you also have these Chelsea Boots in dark brown in size 43? I might add a second pair.',
-            createdAt: new Date(Date.now() - 65 * 60 * 1000).toISOString()
-        },
-        {
-            id: 'kn-4',
-            sender: 'ai_assistant',
-            content: 'Yes! The Leather Chelsea Boots in Dark Espresso Brown (SKU: ABC-CB-008-BRN) are in stock in size 43 at EGP 4,299. We can bundle them into your current shipment with free shipping.',
-            createdAt: new Date(Date.now() - 60 * 60 * 1000).toISOString()
-        },
-        {
-            id: 'kn-5',
-            sender: 'sales_rep',
-            content: 'Hi Karim, Omar here! I reserved the size 43 Dark Brown Chelsea Boots at our warehouse so we can pack them in the same box before the courier picks up tomorrow. Let me know if you want me to confirm the add-on!',
-            createdAt: new Date(Date.now() - 48 * 60 * 1000).toISOString()
-        }
-    ],
-    'Yasmine Adel': [
-        {
-            id: 'ya-1',
-            sender: 'customer',
-            content: 'Hi! I saw your Classic Denim Jacket on Instagram and I love it! Do you have it in stock in size Medium?',
-            createdAt: new Date(Date.now() - 180 * 60 * 1000).toISOString()
-        },
-        {
-            id: 'ya-2',
-            sender: 'ai_assistant',
-            content: 'Hello Yasmine! 👋 Yes, the Classic Denim Jacket (SKU: ABC-DJ-001, EGP 1,899) is in stock in size Medium in both light wash and classic indigo.',
-            createdAt: new Date(Date.now() - 175 * 60 * 1000).toISOString()
-        },
-        {
-            id: 'ya-3',
-            sender: 'customer',
-            content: 'Can I also add the Merino Wool Sweater in navy? Do you offer any discount for first-time buyers?',
-            createdAt: new Date(Date.now() - 150 * 60 * 1000).toISOString()
-        },
-        {
-            id: 'ya-4',
-            sender: 'ai_assistant',
-            content: 'Excellent choice! Together with the Merino Wool Sweater (EGP 2,199), your bundle comes to EGP 4,098 and qualifies for free express shipping.',
-            createdAt: new Date(Date.now() - 145 * 60 * 1000).toISOString()
-        },
-        {
-            id: 'ya-5',
-            sender: 'sales_rep',
-            content: 'Hi Yasmine! I have applied our 10% Welcome Promo (code: WELCOME10) to your Denim Jacket + Navy Merino Wool Sweater bundle, bringing your total to EGP 3,688 with free shipping!',
-            createdAt: new Date(Date.now() - 120 * 60 * 1000).toISOString()
-        }
-    ],
-    'Nour El-Din': [
-        {
-            id: 'nd-1',
-            sender: 'customer',
-            content: 'Hi! What fabric is the Linen Blazer made of, and does the beige one come in European size 42?',
-            createdAt: new Date(Date.now() - 320 * 60 * 1000).toISOString()
-        },
-        {
-            id: 'nd-2',
-            sender: 'ai_assistant',
-            content: "Hello Nour! 👋 The Linen Blazer (EGP 3,299) is crafted from 100% premium European linen and is available in beige in European size 42. Would you like to proceed with an order?",
-            createdAt: new Date(Date.now() - 310 * 60 * 1000).toISOString()
-        }
-    ],
-    'Dina El-Shafei': [
-        {
-            id: 'ds-1',
-            sender: 'customer',
-            content: "Hi, I received my Silk Evening Dress but it's slightly too long. Can I arrange a tailoring pickup?",
-            createdAt: new Date(Date.now() - 1500 * 60 * 1000).toISOString()
-        },
-        {
-            id: 'ds-2',
-            sender: 'ai_assistant',
-            content: "Hello Dina! We offer complimentary alterations within 14 days of delivery. I've scheduled a courier pickup for tomorrow between 10 AM and 2 PM.",
-            createdAt: new Date(Date.now() - 1480 * 60 * 1000).toISOString()
-        },
-        {
-            id: 'ds-3',
-            sender: 'customer',
-            content: 'Perfect, thank you so much!',
-            createdAt: new Date(Date.now() - 1460 * 60 * 1000).toISOString()
-        }
-    ]
-};
-
-/**
- * Normalizes any message record (from Supabase, API, or mock data) so `sender` is strictly:
+ * Normalizes any message record so `sender` maps to:
  * - 'customer' (Inbound — Left Side)
  * - 'ai_assistant' (Outbound AI — Right Side)
- * - 'sales_rep' (Outbound Sales Rep — Right Side)
+ * - 'sales_rep' (Outbound Human / Sales Rep — Right Side)
  */
 function normalizeMessage(msg) {
     const rawSender = String(msg.sender || '').toUpperCase().trim();
-    const content = String(msg.content || '');
+    const rawStatus = String(msg.status || 'SENT').toUpperCase().trim();
 
     let normalizedSender = 'customer';
-    if (rawSender === 'AI' || rawSender === 'BOT' || rawSender === 'AI_ASSISTANT') {
+    if (rawSender === 'AI' || rawSender === 'BOT' || rawSender === 'AI_ASSISTANT' || rawSender === 'SYSTEM') {
         normalizedSender = 'ai_assistant';
     } else if (rawSender === 'HUMAN' || rawSender === 'SALES_REP' || rawSender === 'AGENT') {
-        // Guard against legacy test prompts that were saved as HUMAN when a customer was asking a question
-        const lower = content.toLowerCase();
-        const looksLikeCustomerQuestion =
-            lower.includes('i want to ask about') ||
-            lower.includes('what fabric is') ||
-            lower.includes('whats your return policy') ||
-            lower.includes('what are your shipping options') ||
-            lower.includes('tell me about your latest collection') ||
-            lower.includes('do you have any promotions');
-        normalizedSender = looksLikeCustomerQuestion ? 'customer' : 'sales_rep';
-    } else {
-        normalizedSender = 'customer';
+        normalizedSender = 'sales_rep';
     }
 
     return {
         ...msg,
         sender: normalizedSender,
+        status: rawStatus,
     };
 }
 
+function mergeNormalizedMessages(existingList, incomingRow) {
+    const incoming = normalizeMessage(incomingRow);
+    const base = Array.isArray(existingList) ? existingList : [];
+
+    // Drop any optimistic placeholder once the real server row arrives
+    const withoutOptimisticDup = base.filter((m) => {
+        if (!String(m.id || '').startsWith('optimistic-')) return true;
+        return !(m.sender === incoming.sender && m.content === incoming.content);
+    });
+
+    const existingIdx = withoutOptimisticDup.findIndex((m) => m.id === incoming.id);
+    if (existingIdx !== -1) {
+        const updated = [...withoutOptimisticDup];
+        updated[existingIdx] = incoming;
+        return updated;
+    }
+
+    return [...withoutOptimisticDup, incoming].sort(
+        (a, b) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime()
+    );
+}
+
 function ConversationsPage() {
-    const { t } = useTranslation();
+    const { user } = useAuth();
+    const orgId = getActiveOrganizationId(user);
+
     const [conversations, setConversations] = useState([]);
     const [loading, setLoading] = useState(true);
     const [searchQuery, setSearchQuery] = useState('');
     const [statusFilter, setStatusFilter] = useState('ALL');
     const [selectedConversation, setSelectedConversation] = useState(null);
-    const [messages, setMessages] = useState(null);
+    const [messages, setMessages] = useState([]);
     const [loadingMessages, setLoadingMessages] = useState(false);
     const [sendingMessage, setSendingMessage] = useState(false);
+    const [togglingAiPause, setTogglingAiPause] = useState(false);
+    const [approvingMessageId, setApprovingMessageId] = useState(null);
+    const [editingDraftId, setEditingDraftId] = useState(null);
+    const [draftEditContent, setDraftEditContent] = useState('');
     const [newMessage, setNewMessage] = useState('');
+    const [actionError, setActionError] = useState(null);
 
     // Chat List Collapse Toggle state
     const [isChatListCollapsed, setIsChatListCollapsed] = useState(false);
 
     const messagesEndRef = useRef(null);
     const messageInputRef = useRef(null);
+    const selectedConvIdRef = useRef(null);
 
-    const fetchConversations = async () => {
+    useEffect(() => {
+        selectedConvIdRef.current = selectedConversation?.id || null;
+    }, [selectedConversation?.id]);
+
+    const openConversation = useCallback(async (conv, { silent = false } = {}) => {
+        if (!conv) return;
+        setSelectedConversation(conv);
+        setEditingDraftId(null);
+        setDraftEditContent('');
+        if (!silent) setLoadingMessages(true);
+
         try {
-            setLoading(true);
+            const { data: msgData, error } = await supabase
+                .from('messages')
+                .select('*')
+                .eq('conversationId', conv.id)
+                .order('createdAt', { ascending: true });
+
+            if (error) throw error;
+
+            setMessages((msgData || []).map(normalizeMessage));
+        } catch (error) {
+            console.error('Error fetching messages from Supabase, trying Express:', error);
+            try {
+                const detail = await leadflowService.getConversation(conv.id);
+                setMessages((detail?.messages || []).map(normalizeMessage));
+            } catch (apiErr) {
+                console.error('Failed to fetch conversation messages:', apiErr);
+                setActionError(apiErr?.response?.data?.error || apiErr?.message || 'Failed to load messages.');
+            }
+        } finally {
+            if (!silent) setLoadingMessages(false);
+        }
+    }, []);
+
+    const fetchConversations = useCallback(async ({ silent = false } = {}) => {
+        try {
+            if (!silent) setLoading(true);
 
             let query = supabase
                 .from('conversations')
                 .select('*')
+                .eq('organizationId', orgId)
                 .order('lastMessageAt', { ascending: false });
 
             if (statusFilter !== 'ALL') {
@@ -295,169 +142,245 @@ function ConversationsPage() {
             const { data: convData, error: convError } = await query;
             if (convError) throw convError;
 
-            const customerIds = [...new Set((convData || []).map(c => c.customerId).filter(Boolean))];
-            const convIds = (convData || []).map(c => c.id);
+            const customerIds = [...new Set((convData || []).map((c) => c.customerId).filter(Boolean))];
+            const convIds = (convData || []).map((c) => c.id);
 
             const [custRes, leadsRes, msgsRes] = await Promise.all([
                 customerIds.length > 0 ? supabase.from('customers').select('*').in('id', customerIds) : { data: [] },
                 convIds.length > 0 ? supabase.from('leads').select('*').in('conversationId', convIds) : { data: [] },
-                convIds.length > 0 ? supabase.from('messages').select('conversationId') : { data: [] }
+                convIds.length > 0 ? supabase.from('messages').select('conversationId').in('conversationId', convIds) : { data: [] },
             ]);
 
             const customerMap = (custRes.data || []).reduce((acc, c) => ({ ...acc, [c.id]: c }), {});
             const leadMap = (leadsRes.data || []).reduce((acc, l) => ({ ...acc, [l.conversationId]: l }), {});
             const msgCountMap = {};
-            (msgsRes.data || []).forEach(m => {
+            (msgsRes.data || []).forEach((m) => {
                 msgCountMap[m.conversationId] = (msgCountMap[m.conversationId] || 0) + 1;
             });
 
-            const combined = (convData && convData.length > 0)
-                ? convData.map(conv => ({
-                    ...conv,
-                    customer: customerMap[conv.customerId] || { name: 'Customer' },
-                    lead: leadMap[conv.id] || null,
-                    _count: { messages: msgCountMap[conv.id] || 0 }
-                }))
-                : MOCK_CONVERSATIONS;
+            const combined = (convData || []).map((conv) => ({
+                ...conv,
+                customer: customerMap[conv.customerId] || { name: 'Customer' },
+                lead: leadMap[conv.id] || null,
+                _count: { messages: msgCountMap[conv.id] || 0 },
+            }));
 
             const filtered = searchQuery
-                ? combined.filter(c =>
-                    (c.customer?.name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-                    (c.channel || '').toLowerCase().includes(searchQuery.toLowerCase())
+                ? combined.filter(
+                    (c) =>
+                        (c.customer?.name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+                        (c.channel || '').toLowerCase().includes(searchQuery.toLowerCase())
                 )
                 : combined;
 
             setConversations(filtered);
 
-            if (filtered.length > 0 && !selectedConversation) {
+            const currentSelectedId = selectedConvIdRef.current;
+            if (currentSelectedId) {
+                const updatedMatch = combined.find((c) => c.id === currentSelectedId);
+                if (updatedMatch) {
+                    setSelectedConversation((prev) => (prev?.id === updatedMatch.id ? { ...prev, ...updatedMatch } : prev));
+                }
+            } else if (filtered.length > 0) {
                 openConversation(filtered[0]);
             }
         } catch (error) {
-            console.error('Error fetching conversations from Supabase, using mock conversations:', error);
-            const fallbackList = MOCK_CONVERSATIONS.filter(c =>
-                (statusFilter === 'ALL' || c.status === statusFilter) &&
-                (!searchQuery || (c.customer?.name || '').toLowerCase().includes(searchQuery.toLowerCase()))
-            );
-            setConversations(fallbackList);
-            if (fallbackList.length > 0 && !selectedConversation) {
-                openConversation(fallbackList[0]);
-            }
+            console.error('Error fetching conversations:', error);
+            setActionError(error?.message || 'Failed to load conversations.');
         } finally {
-            setLoading(false);
+            if (!silent) setLoading(false);
         }
-    };
+    }, [orgId, statusFilter, searchQuery, openConversation]);
 
     useEffect(() => {
         fetchConversations();
-    }, [statusFilter]);
+    }, [statusFilter, orgId]);
+
+    // Realtime subscription for org conversations
+    useEffect(() => {
+        if (!orgId) return;
+
+        const convChannel = supabase
+            .channel(`conversations-org-${orgId}`)
+            .on(
+                'postgres_changes',
+                {
+                    event: '*',
+                    schema: 'public',
+                    table: 'conversations',
+                    filter: `organizationId=eq.${orgId}`,
+                },
+                (payload) => {
+                    if (payload.eventType === 'UPDATE' && payload.new?.id === selectedConvIdRef.current) {
+                        setSelectedConversation((prev) =>
+                            prev && prev.id === payload.new.id ? { ...prev, ...payload.new } : prev
+                        );
+                    }
+                    fetchConversations({ silent: true });
+                }
+            )
+            .subscribe();
+
+        return () => {
+            supabase.removeChannel(convChannel);
+        };
+    }, [orgId, fetchConversations]);
+
+    // Realtime subscription for messages inside the active conversation (deduplicated by ID)
+    const activeConvId = selectedConversation?.id;
+    useEffect(() => {
+        if (!activeConvId) return;
+
+        const msgChannel = supabase
+            .channel(`messages-conv-${activeConvId}`)
+            .on(
+                'postgres_changes',
+                {
+                    event: '*',
+                    schema: 'public',
+                    table: 'messages',
+                    filter: `conversationId=eq.${activeConvId}`,
+                },
+                (payload) => {
+                    if (payload.eventType === 'DELETE') {
+                        const deletedId = payload.old?.id;
+                        if (deletedId) {
+                            setMessages((prev) => prev.filter((m) => m.id !== deletedId));
+                        }
+                        return;
+                    }
+                    if (payload.new) {
+                        setMessages((prev) => mergeNormalizedMessages(prev, payload.new));
+                    }
+                }
+            )
+            .subscribe();
+
+        return () => {
+            supabase.removeChannel(msgChannel);
+        };
+    }, [activeConvId]);
 
     const handleSearch = (e) => {
         e.preventDefault();
         fetchConversations();
     };
 
-    const openConversation = async (conv) => {
-        setSelectedConversation(conv);
-        setLoadingMessages(true);
-        const customerName = conv.customer?.name || 'Customer';
-
+    const handleStatusChange = async (id, newStatus) => {
+        setActionError(null);
         try {
-            if (String(conv.id).startsWith('mock-')) {
-                const mockMsgs = MOCK_MESSAGES_BY_CUSTOMER[customerName] || MOCK_MESSAGES_BY_CUSTOMER['Hossam Badr'];
-                setMessages({ messages: mockMsgs.map(normalizeMessage) });
-                return;
-            }
-
-            const { data: msgData, error } = await supabase
-                .from('messages')
-                .select('*')
-                .eq('conversationId', conv.id)
-                .order('createdAt', { ascending: true });
-
-            if (error) throw error;
-
-            if (msgData && msgData.length > 0) {
-                setMessages({ messages: msgData.map(normalizeMessage) });
-            } else {
-                const fallbackMsgs = MOCK_MESSAGES_BY_CUSTOMER[customerName] || [];
-                setMessages({ messages: fallbackMsgs.map(normalizeMessage) });
-            }
+            await leadflowService.updateConversationStatus(id, newStatus);
+            setSelectedConversation((prev) => (prev?.id === id ? { ...prev, status: newStatus } : prev));
+            setConversations((prev) => prev.map((c) => (c.id === id ? { ...c, status: newStatus } : c)));
         } catch (error) {
-            console.error('Error fetching messages from Supabase, using mock messages:', error);
-            const fallbackMsgs = MOCK_MESSAGES_BY_CUSTOMER[customerName] || MOCK_MESSAGES_BY_CUSTOMER['Hossam Badr'];
-            setMessages({ messages: fallbackMsgs.map(normalizeMessage) });
-        } finally {
-            setLoadingMessages(false);
+            console.error('Error updating conversation status:', error);
+            setActionError(error?.response?.data?.error || error?.message || 'Failed to update status.');
         }
     };
 
-    const handleStatusChange = async (id, newStatus) => {
+    const handleToggleAiPause = async () => {
+        if (!selectedConversation || togglingAiPause) return;
+        const nextPaused = !Boolean(selectedConversation.aiPaused);
+        setTogglingAiPause(true);
+        setActionError(null);
+
         try {
-            await supabase.from('conversations').update({ status: newStatus }).eq('id', id);
-            fetchConversations();
-            if (selectedConversation?.id === id) {
-                setSelectedConversation(prev => ({ ...prev, status: newStatus }));
-            }
+            const res = await leadflowService.toggleAiPause(selectedConversation.id, nextPaused);
+            const resolvedPaused = res?.aiPaused !== undefined ? Boolean(res.aiPaused) : nextPaused;
+            setSelectedConversation((prev) => (prev ? { ...prev, aiPaused: resolvedPaused } : prev));
+            setConversations((prev) =>
+                prev.map((c) => (c.id === selectedConversation.id ? { ...c, aiPaused: resolvedPaused } : c))
+            );
         } catch (error) {
-            console.error('Error updating status:', error);
-            await leadflowService.updateConversationStatus(id, newStatus);
+            console.error('Error toggling AI pause:', error);
+            setActionError(error?.response?.data?.error || error?.message || 'Failed to toggle AI pause.');
+        } finally {
+            setTogglingAiPause(false);
         }
     };
 
     const handleSendMessage = async () => {
-        if (!selectedConversation || !newMessage.trim()) return;
+        if (!selectedConversation || !newMessage.trim() || sendingMessage) return;
         const messageText = newMessage.trim();
+        const targetConvId = selectedConversation.id;
         setNewMessage('');
         setSendingMessage(true);
+        setActionError(null);
 
-        const now = new Date().toISOString();
-        const optimisticRepMsg = {
-            id: `local-${Date.now()}`,
-            conversationId: selectedConversation.id,
-            sender: 'sales_rep',
+        const optimisticId = `optimistic-${Date.now()}`;
+        const optimisticMsg = normalizeMessage({
+            id: optimisticId,
+            conversationId: targetConvId,
+            sender: 'HUMAN',
+            status: 'SENT',
             content: messageText,
-            createdAt: now,
-        };
+            createdAt: new Date().toISOString(),
+        });
 
-        // Immediately append the Sales Rep reply to the right side of the chat
-        setMessages(prev => ({
-            messages: [...(prev?.messages || []), optimisticRepMsg]
-        }));
+        setMessages((prev) => [...prev, optimisticMsg]);
 
         try {
-            if (!String(selectedConversation.id).startsWith('mock-')) {
-                const { error: insertError } = await supabase
-                    .from('messages')
-                    .insert({
-                        conversationId: selectedConversation.id,
-                        sender: 'HUMAN',
-                        content: messageText,
-                        contentType: 'text',
-                        createdAt: now
-                    });
+            await leadflowService.sendMessage(targetConvId, messageText, { pauseAi: true });
 
-                if (insertError) throw insertError;
+            // Re-sync messages from Supabase and strip temporary optimistic placeholder to guarantee zero duplicates
+            const { data: freshMsgs } = await supabase
+                .from('messages')
+                .select('*')
+                .eq('conversationId', targetConvId)
+                .order('createdAt', { ascending: true });
 
-                await supabase
-                    .from('conversations')
-                    .update({ lastMessageAt: now })
-                    .eq('id', selectedConversation.id);
+            if (freshMsgs) {
+                setMessages(freshMsgs.map(normalizeMessage));
+            } else {
+                setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
+            }
 
-                const { data: msgData } = await supabase
+            setSelectedConversation((prev) =>
+                prev?.id === targetConvId ? { ...prev, aiPaused: true, lastMessageAt: new Date().toISOString() } : prev
+            );
+            fetchConversations({ silent: true });
+        } catch (error) {
+            console.error('Error dispatching outbound message:', error);
+            setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
+            setNewMessage(messageText);
+            setActionError(
+                error?.response?.data?.error || error?.message || 'Failed to send reply via Express/WF3.'
+            );
+        } finally {
+            setSendingMessage(false);
+        }
+    };
+
+    const handleApproveDraft = async (messageId, editedContent = undefined) => {
+        if (!messageId || approvingMessageId) return;
+        setApprovingMessageId(messageId);
+        setActionError(null);
+
+        try {
+            await leadflowService.approveDraftMessage(messageId, {
+                ...(editedContent !== undefined ? { content: editedContent } : {}),
+            });
+            setEditingDraftId(null);
+            setDraftEditContent('');
+
+            if (selectedConversation?.id) {
+                const { data: freshMsgs } = await supabase
                     .from('messages')
                     .select('*')
                     .eq('conversationId', selectedConversation.id)
                     .order('createdAt', { ascending: true });
-
-                if (msgData) {
-                    setMessages({ messages: msgData.map(normalizeMessage) });
+                if (freshMsgs) {
+                    setMessages(freshMsgs.map(normalizeMessage));
                 }
-                fetchConversations();
             }
+            fetchConversations({ silent: true });
         } catch (error) {
-            console.error('Error saving message:', error);
+            console.error('Error approving draft message:', error);
+            setActionError(
+                error?.response?.data?.error || error?.message || 'Failed to approve and send draft via WF3.'
+            );
         } finally {
-            setSendingMessage(false);
+            setApprovingMessageId(null);
         }
     };
 
@@ -525,7 +448,6 @@ function ConversationsPage() {
                             {conversations.length}
                         </span>
 
-                        {/* Collapse Conversation List Button */}
                         <button
                             type="button"
                             onClick={() => setIsChatListCollapsed(true)}
@@ -543,18 +465,7 @@ function ConversationsPage() {
                                 alignItems: 'center',
                                 justifyContent: 'center',
                                 cursor: 'pointer',
-                                transition: 'all 0.15s ease',
                                 flexShrink: 0,
-                            }}
-                            onMouseEnter={(e) => {
-                                e.currentTarget.style.background = 'var(--bg-hover, #2A2C33)';
-                                e.currentTarget.style.color = 'var(--text-primary, #F5F6FA)';
-                                e.currentTarget.style.borderColor = '#805BE7';
-                            }}
-                            onMouseLeave={(e) => {
-                                e.currentTarget.style.background = 'rgba(255, 255, 255, 0.03)';
-                                e.currentTarget.style.color = 'var(--text-secondary, #A9ADB8)';
-                                e.currentTarget.style.borderColor = 'var(--border, #34363E)';
                             }}
                         >
                             <ChevronLeft size={17} />
@@ -584,7 +495,7 @@ function ConversationsPage() {
 
                     {/* Status Filter Pills */}
                     <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                        {STATUS_OPTIONS.map(status => (
+                        {STATUS_OPTIONS.map((status) => (
                             <button
                                 key={status}
                                 type="button"
@@ -618,11 +529,11 @@ function ConversationsPage() {
                                 No conversations
                             </div>
                             <div style={{ fontSize: '12px' }}>
-                                {statusFilter !== 'ALL' ? 'Try a different status filter' : 'Start by connecting a channel'}
+                                {statusFilter !== 'ALL' ? 'Try a different status filter' : 'New customer chats from Telegram or Messenger will appear here live.'}
                             </div>
                         </div>
                     ) : (
-                        conversations.map(conv => (
+                        conversations.map((conv) => (
                             <button
                                 key={conv.id}
                                 type="button"
@@ -640,18 +551,7 @@ function ConversationsPage() {
                                     transition: 'background 0.15s',
                                     display: 'flex', gap: '12px', alignItems: 'flex-start'
                                 }}
-                                onMouseEnter={(e) => {
-                                    if (selectedConversation?.id !== conv.id) {
-                                        e.currentTarget.style.background = 'var(--bg-hover, #2A2C33)';
-                                    }
-                                }}
-                                onMouseLeave={(e) => {
-                                    if (selectedConversation?.id !== conv.id) {
-                                        e.currentTarget.style.background = 'transparent';
-                                    }
-                                }}
                             >
-                                {/* Customer Avatar */}
                                 <div style={{
                                     width: '40px', height: '40px', borderRadius: '10px', minWidth: '40px',
                                     background: conv.customer?.avatarUrl
@@ -674,9 +574,9 @@ function ConversationsPage() {
                                         </span>
                                     </div>
                                     <div style={{ fontSize: '12px', color: 'var(--text-secondary, #A9ADB8)', marginBottom: '6px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                        {conv.channel || 'MESSENGER'} · {conv._count?.messages || 0} messages
+                                        {conv.channel || 'TELEGRAM'} · {conv._count?.messages || 0} messages
                                     </div>
-                                    <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                                    <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
                                         <span style={{
                                             fontSize: '10px', padding: '2px 7px', borderRadius: '8px',
                                             background: STATUS_COLORS[conv.status]?.bg || 'rgba(107,114,128,0.12)',
@@ -685,6 +585,16 @@ function ConversationsPage() {
                                         }}>
                                             {STATUS_COLORS[conv.status]?.label || conv.status}
                                         </span>
+                                        {conv.aiPaused && (
+                                            <span style={{
+                                                fontSize: '10px', padding: '2px 7px', borderRadius: '8px',
+                                                background: 'rgba(251, 191, 36, 0.14)',
+                                                color: '#FBBF24',
+                                                fontWeight: 600
+                                            }}>
+                                                AI Paused
+                                            </span>
+                                        )}
                                         {conv.lead?.leadScore != null && (
                                             <span style={{
                                                 fontSize: '10px', padding: '2px 7px', borderRadius: '8px',
@@ -703,7 +613,7 @@ function ConversationsPage() {
                 </div>
             </div>
 
-            {/* Active Chat Window (Expands when Conversation List is Collapsed) */}
+            {/* Active Chat Window */}
             <div style={{
                 flex: 1,
                 minWidth: 0,
@@ -712,7 +622,6 @@ function ConversationsPage() {
                 background: 'var(--bg-page, #111214)',
                 alignItems: 'center',
                 justifyContent: selectedConversation ? 'flex-start' : 'center',
-                transition: 'all 250ms cubic-bezier(0.4, 0, 0.2, 1)',
             }}>
                 {!selectedConversation ? (
                     <div style={{ textAlign: 'center', color: 'var(--text-secondary, #A9ADB8)', padding: '24px' }}>
@@ -739,7 +648,7 @@ function ConversationsPage() {
                                 Select a conversation
                             </div>
                             <div style={{ fontSize: '13px' }}>
-                                Choose a conversation from the list to view messages
+                                Choose a conversation from the list to view live messages
                             </div>
                         </div>
                     </div>
@@ -756,15 +665,14 @@ function ConversationsPage() {
                             display: 'flex',
                             alignItems: 'center',
                             gap: '14px',
+                            flexWrap: 'wrap',
                             background: 'var(--bg-surface, #1E2025)'
                         }}>
-                            {/* Uncollapse Button when Middle Column is Hidden */}
                             {isChatListCollapsed && (
                                 <button
                                     type="button"
                                     onClick={() => setIsChatListCollapsed(false)}
                                     title="Show conversations list"
-                                    aria-label="Show conversations list"
                                     style={{
                                         display: 'inline-flex',
                                         alignItems: 'center',
@@ -777,16 +685,7 @@ function ConversationsPage() {
                                         fontSize: '12px',
                                         fontWeight: 600,
                                         cursor: 'pointer',
-                                        transition: 'all 0.15s ease',
                                         flexShrink: 0,
-                                    }}
-                                    onMouseEnter={(e) => {
-                                        e.currentTarget.style.borderColor = '#805BE7';
-                                        e.currentTarget.style.background = 'rgba(128, 91, 231, 0.22)';
-                                    }}
-                                    onMouseLeave={(e) => {
-                                        e.currentTarget.style.borderColor = 'var(--border, #34363E)';
-                                        e.currentTarget.style.background = 'rgba(128, 91, 231, 0.12)';
                                     }}
                                 >
                                     <ChevronRight size={16} style={{ color: '#E6B84D' }} />
@@ -806,7 +705,7 @@ function ConversationsPage() {
                                 {!selectedConversation.customer?.avatarUrl && (selectedConversation.customer?.name?.charAt(0) || '?')}
                             </div>
 
-                            <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ flex: 1, minWidth: '160px' }}>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                                     <span style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text-primary, #F5F6FA)' }}>
                                         {selectedConversation.customer?.name || 'Unknown'}
@@ -819,13 +718,45 @@ function ConversationsPage() {
                                     </span>
                                 </div>
                                 <div style={{ fontSize: '12px', color: 'var(--text-secondary, #A9ADB8)' }}>
-                                    {selectedConversation.channel || 'MESSENGER'} · {(messages?.messages?.length ?? selectedConversation._count?.messages) || 0} messages
+                                    {selectedConversation.channel || 'TELEGRAM'} · {messages.length} messages
                                 </div>
                             </div>
 
-                            {/* Legend + Status Controls */}
+                            {/* AI Pause / Resume Toggle + Status Controls */}
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                                {['ACTIVE', 'RESOLVED', 'ARCHIVED'].filter(s => s !== selectedConversation.status).map(s => (
+                                <button
+                                    type="button"
+                                    onClick={handleToggleAiPause}
+                                    disabled={togglingAiPause}
+                                    style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: '6px',
+                                        padding: '6px 12px',
+                                        borderRadius: '8px',
+                                        border: selectedConversation.aiPaused
+                                            ? '1px solid rgba(251, 191, 36, 0.45)'
+                                            : '1px solid rgba(52, 211, 153, 0.4)',
+                                        background: selectedConversation.aiPaused
+                                            ? 'rgba(251, 191, 36, 0.14)'
+                                            : 'rgba(52, 211, 153, 0.12)',
+                                        color: selectedConversation.aiPaused ? '#FBBF24' : '#34D399',
+                                        fontSize: '11px',
+                                        fontWeight: 600,
+                                        cursor: togglingAiPause ? 'not-allowed' : 'pointer',
+                                    }}
+                                >
+                                    {togglingAiPause ? (
+                                        <Loader2 className="spin" size={13} />
+                                    ) : selectedConversation.aiPaused ? (
+                                        <PlayCircle size={13} />
+                                    ) : (
+                                        <PauseCircle size={13} />
+                                    )}
+                                    <span>{selectedConversation.aiPaused ? 'AI Paused · Resume AI' : 'AI Active · Pause AI'}</span>
+                                </button>
+
+                                {['ACTIVE', 'RESOLVED', 'ARCHIVED'].filter((s) => s !== selectedConversation.status).map((s) => (
                                     <button
                                         key={s}
                                         type="button"
@@ -843,6 +774,31 @@ function ConversationsPage() {
                             </div>
                         </div>
 
+                        {actionError && (
+                            <div style={{
+                                padding: '10px 24px',
+                                background: 'rgba(239, 68, 68, 0.12)',
+                                borderBottom: '1px solid rgba(239, 68, 68, 0.35)',
+                                color: '#FCA5A5',
+                                fontSize: '12px',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: '10px',
+                            }}>
+                                <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                    <AlertCircle size={14} /> {actionError}
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => setActionError(null)}
+                                    style={{ background: 'transparent', border: 'none', color: '#FCA5A5', cursor: 'pointer' }}
+                                >
+                                    <X size={14} />
+                                </button>
+                            </div>
+                        )}
+
                         {/* Chat Messages Stream */}
                         <div
                             ref={messagesEndRef}
@@ -855,32 +811,33 @@ function ConversationsPage() {
                                 gap: '14px',
                             }}
                         >
-                            {messages?.messages?.length > 0 ? (
-                                messages.messages.map((rawMsg, idx) => {
+                            {messages.length > 0 ? (
+                                messages.map((rawMsg, idx) => {
                                     const message = normalizeMessage(rawMsg);
                                     const isCustomer = message.sender === 'customer';
                                     const isSalesRep = message.sender === 'sales_rep';
                                     const isAIAssistant = message.sender === 'ai_assistant';
                                     const isOutbound = isSalesRep || isAIAssistant;
+                                    const isPendingApproval = message.status === 'PENDING_APPROVAL';
+                                    const isEditingDraft = editingDraftId === message.id;
 
                                     const customerName = selectedConversation.customer?.name || 'Customer';
 
-                                    // Visual distinction:
-                                    // - Left Side (Inbound): Customer ('customer') -> dark surface card (#1E2025)
-                                    // - Right Side (Outbound):
-                                    //   * Sales Rep ('sales_rep') -> Primary Purple (#805BE7 gradient)
-                                    //   * AI Assistant ('ai_assistant') -> Darker/muted purple-slate variant (#242038) with accent border
-                                    const bubbleBg = isSalesRep
-                                        ? 'linear-gradient(135deg, #805BE7 0%, #6842D2 100%)'
-                                        : isAIAssistant
-                                            ? '#242038'
-                                            : 'var(--bg-surface, #1E2025)';
+                                    const bubbleBg = isPendingApproval
+                                        ? 'rgba(251, 191, 36, 0.08)'
+                                        : isSalesRep
+                                            ? 'linear-gradient(135deg, #805BE7 0%, #6842D2 100%)'
+                                            : isAIAssistant
+                                                ? '#242038'
+                                                : 'var(--bg-surface, #1E2025)';
 
-                                    const bubbleBorder = isSalesRep
-                                        ? '1px solid rgba(155, 125, 240, 0.45)'
-                                        : isAIAssistant
-                                            ? '1px solid rgba(128, 91, 231, 0.45)'
-                                            : '1px solid var(--border, #34363E)';
+                                    const bubbleBorder = isPendingApproval
+                                        ? '1px solid rgba(251, 191, 36, 0.5)'
+                                        : isSalesRep
+                                            ? '1px solid rgba(155, 125, 240, 0.45)'
+                                            : isAIAssistant
+                                                ? '1px solid rgba(128, 91, 231, 0.45)'
+                                                : '1px solid var(--border, #34363E)';
 
                                     return (
                                         <div
@@ -916,11 +873,7 @@ function ConversationsPage() {
                                                         : isAIAssistant
                                                             ? '1px solid rgba(128, 91, 231, 0.45)'
                                                             : '1px solid rgba(230, 184, 77, 0.35)',
-                                                    color: isSalesRep
-                                                        ? '#FFFFFF'
-                                                        : isAIAssistant
-                                                            ? '#E6B84D'
-                                                            : '#E6B84D',
+                                                    color: isSalesRep ? '#FFFFFF' : '#E6B84D',
                                                 }}
                                                 title={
                                                     isSalesRep
@@ -942,21 +895,18 @@ function ConversationsPage() {
                                             {/* Message Bubble */}
                                             <div
                                                 style={{
-                                                    maxWidth: '70%',
+                                                    maxWidth: '72%',
                                                     padding: '12px 16px',
-                                                    borderRadius: isOutbound
-                                                        ? '14px 14px 4px 14px'
-                                                        : '14px 14px 14px 4px',
+                                                    borderRadius: isOutbound ? '14px 14px 4px 14px' : '14px 14px 14px 4px',
                                                     background: bubbleBg,
                                                     border: bubbleBorder,
-                                                    color: isSalesRep ? '#FFFFFF' : 'var(--text-primary, #F5F6FA)',
+                                                    color: isSalesRep && !isPendingApproval ? '#FFFFFF' : 'var(--text-primary, #F5F6FA)',
                                                     fontSize: '13px',
                                                     lineHeight: 1.55,
                                                     boxShadow: '0 2px 8px rgba(0, 0, 0, 0.18)',
                                                     whiteSpace: 'pre-wrap',
                                                 }}
                                             >
-                                                {/* Header Row inside Bubble */}
                                                 <div
                                                     style={{
                                                         display: 'flex',
@@ -966,23 +916,14 @@ function ConversationsPage() {
                                                         marginBottom: '5px',
                                                         fontSize: '11px',
                                                         fontWeight: 600,
-                                                        color: isSalesRep
+                                                        color: isSalesRep && !isPendingApproval
                                                             ? 'rgba(255, 255, 255, 0.9)'
                                                             : isAIAssistant
                                                                 ? '#A78BFA'
                                                                 : '#E6B84D',
                                                     }}
                                                 >
-                                                    <span style={{
-                                                        display: 'inline-flex',
-                                                        alignItems: 'center',
-                                                        gap: '5px',
-                                                        color: isSalesRep
-                                                            ? '#FFFFFF'
-                                                            : isAIAssistant
-                                                                ? '#A78BFA'
-                                                                : '#E6B84D'
-                                                    }}>
+                                                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
                                                         {isSalesRep && (
                                                             <>
                                                                 <User size={11} />
@@ -995,8 +936,19 @@ function ConversationsPage() {
                                                                 <span>AI Assistant</span>
                                                             </>
                                                         )}
-                                                        {isCustomer && (
-                                                            <span>{customerName}</span>
+                                                        {isCustomer && <span>{customerName}</span>}
+
+                                                        {isPendingApproval && (
+                                                            <span style={{
+                                                                fontSize: '10px',
+                                                                padding: '2px 7px',
+                                                                borderRadius: '6px',
+                                                                background: 'rgba(251, 191, 36, 0.2)',
+                                                                color: '#FBBF24',
+                                                                fontWeight: 700,
+                                                            }}>
+                                                                Pending Approval
+                                                            </span>
                                                         )}
                                                     </span>
 
@@ -1004,7 +956,7 @@ function ConversationsPage() {
                                                         <span style={{
                                                             fontSize: '10px',
                                                             fontWeight: 500,
-                                                            color: isSalesRep
+                                                            color: isSalesRep && !isPendingApproval
                                                                 ? 'rgba(255, 255, 255, 0.7)'
                                                                 : 'var(--text-secondary, #A9ADB8)'
                                                         }}>
@@ -1013,7 +965,128 @@ function ConversationsPage() {
                                                     )}
                                                 </div>
 
-                                                <div>{message.content}</div>
+                                                {isEditingDraft ? (
+                                                    <div style={{ marginTop: '6px' }}>
+                                                        <textarea
+                                                            value={draftEditContent}
+                                                            onChange={(e) => setDraftEditContent(e.target.value)}
+                                                            rows={3}
+                                                            style={{
+                                                                width: '100%',
+                                                                minWidth: '260px',
+                                                                padding: '8px 10px',
+                                                                borderRadius: '8px',
+                                                                border: '1px solid rgba(251, 191, 36, 0.4)',
+                                                                background: 'var(--bg-page, #111214)',
+                                                                color: 'var(--text-primary, #F5F6FA)',
+                                                                fontSize: '13px',
+                                                                fontFamily: 'inherit',
+                                                                boxSizing: 'border-box',
+                                                            }}
+                                                        />
+                                                        <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', marginTop: '8px' }}>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setEditingDraftId(null);
+                                                                    setDraftEditContent('');
+                                                                }}
+                                                                style={{
+                                                                    padding: '5px 10px',
+                                                                    borderRadius: '7px',
+                                                                    border: '1px solid var(--border, #34363E)',
+                                                                    background: 'transparent',
+                                                                    color: 'var(--text-secondary, #A9ADB8)',
+                                                                    fontSize: '11px',
+                                                                    cursor: 'pointer',
+                                                                }}
+                                                            >
+                                                                Cancel
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                disabled={!draftEditContent.trim() || approvingMessageId === message.id}
+                                                                onClick={() => handleApproveDraft(message.id, draftEditContent.trim())}
+                                                                style={{
+                                                                    display: 'inline-flex',
+                                                                    alignItems: 'center',
+                                                                    gap: '5px',
+                                                                    padding: '5px 12px',
+                                                                    borderRadius: '7px',
+                                                                    border: 'none',
+                                                                    background: 'linear-gradient(135deg, #10B981, #34D399)',
+                                                                    color: '#fff',
+                                                                    fontSize: '11px',
+                                                                    fontWeight: 600,
+                                                                    cursor: approvingMessageId === message.id ? 'not-allowed' : 'pointer',
+                                                                }}
+                                                            >
+                                                                {approvingMessageId === message.id ? (
+                                                                    <Loader2 className="spin" size={12} />
+                                                                ) : (
+                                                                    <CheckCircle size={12} />
+                                                                )}
+                                                                <span>Save & Send</span>
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                ) : (
+                                                    <div>{message.content}</div>
+                                                )}
+
+                                                {isPendingApproval && !isEditingDraft && (
+                                                    <div style={{ display: 'flex', gap: '8px', marginTop: '10px', justifyContent: 'flex-end' }}>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setEditingDraftId(message.id);
+                                                                setDraftEditContent(message.content || '');
+                                                            }}
+                                                            disabled={approvingMessageId === message.id}
+                                                            style={{
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                                gap: '5px',
+                                                                padding: '5px 10px',
+                                                                borderRadius: '7px',
+                                                                border: '1px solid rgba(251, 191, 36, 0.45)',
+                                                                background: 'transparent',
+                                                                color: '#FBBF24',
+                                                                fontSize: '11px',
+                                                                fontWeight: 600,
+                                                                cursor: 'pointer',
+                                                            }}
+                                                        >
+                                                            <Edit3 size={12} />
+                                                            <span>Edit & Approve</span>
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleApproveDraft(message.id)}
+                                                            disabled={approvingMessageId === message.id}
+                                                            style={{
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                                gap: '5px',
+                                                                padding: '5px 12px',
+                                                                borderRadius: '7px',
+                                                                border: 'none',
+                                                                background: 'linear-gradient(135deg, #10B981, #34D399)',
+                                                                color: '#fff',
+                                                                fontSize: '11px',
+                                                                fontWeight: 600,
+                                                                cursor: approvingMessageId === message.id ? 'not-allowed' : 'pointer',
+                                                            }}
+                                                        >
+                                                            {approvingMessageId === message.id ? (
+                                                                <Loader2 className="spin" size={12} />
+                                                            ) : (
+                                                                <CheckCircle size={12} />
+                                                            )}
+                                                            <span>Approve & Send</span>
+                                                        </button>
+                                                    </div>
+                                                )}
                                             </div>
                                         </div>
                                     );
@@ -1052,12 +1125,14 @@ function ConversationsPage() {
                                 <button
                                     type="button"
                                     onClick={handleSendMessage}
-                                    disabled={sendingMessage}
+                                    disabled={sendingMessage || !newMessage.trim()}
                                     style={{
                                         padding: '10px 20px', borderRadius: '10px', border: 'none',
-                                        background: sendingMessage ? 'rgba(128, 91, 231, 0.5)' : 'var(--brand-gradient, #805BE7)',
+                                        background: sendingMessage || !newMessage.trim()
+                                            ? 'rgba(128, 91, 231, 0.5)'
+                                            : 'var(--brand-gradient, #805BE7)',
                                         color: '#fff', fontSize: '13px', fontWeight: 600,
-                                        cursor: sendingMessage ? 'not-allowed' : 'pointer',
+                                        cursor: sendingMessage || !newMessage.trim() ? 'not-allowed' : 'pointer',
                                         display: 'flex', alignItems: 'center', gap: '6px',
                                         whiteSpace: 'nowrap', height: '42px'
                                     }}
@@ -1072,7 +1147,7 @@ function ConversationsPage() {
                                 </button>
                             </div>
                             <div style={{ marginTop: '6px', fontSize: '10px', color: 'var(--text-secondary, #A9ADB8)', textAlign: 'center' }}>
-                                Outbound replies from AI Assistant and You (Sales Rep) appear on the right · Customer messages appear on the left
+                                Replies dispatch live via LeadFlow Outbound Engine · Real-time updates synced via Supabase
                             </div>
                         </div>
                     </div>

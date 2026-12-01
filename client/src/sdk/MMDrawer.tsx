@@ -22,7 +22,7 @@ export interface MMDrawerProps {
 
 
 /**
- * MMDrawer - MicroMind Design Kit Slide-Over Drawer
+ * MMDrawer - LeadFlow Design Kit Slide-Over Drawer
  * 
  * V4 Executive Gold Drawer Panel
  * 

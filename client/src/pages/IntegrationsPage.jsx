@@ -1,30 +1,46 @@
-import { useState, useEffect } from 'react';
-import { useTranslation } from 'react-i18next';
+import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../supabaseClient';
-import { Puzzle, MessageSquare, Globe, Mail, Database, Phone, Bot, ExternalLink, CheckCircle, XCircle, Loader2, ChevronRight, RefreshCw } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import leadflowService from '../services/leadflowService';
+import { getActiveOrganizationId } from '../utils/organization';
+import {
+    Puzzle, MessageSquare, Globe, Mail, Database,
+    Bot, Send, ExternalLink, Loader2, AlertCircle
+} from 'lucide-react';
 
-const INTEGRATIONS = [
+const BASE_INTEGRATIONS = [
+    {
+        id: 'n8nAiEngine',
+        name: 'n8n AI Engine (WF1–WF5)',
+        description: 'Automated inbound qualification, follow-ups, outbound dispatch, pgvector knowledge ingestion, and owner AI assistant.',
+        icon: Bot,
+        color: '#805BE7',
+        bgGradient: 'var(--brand-gradient)',
+        connected: true,
+        category: 'ai',
+        docsUrl: '/docs',
+    },
+    {
+        id: 'telegram',
+        name: 'Telegram Bot',
+        description: 'Receive inbound Telegram customer messages via WF1 and dispatch live human/AI replies via WF3.',
+        icon: Send,
+        color: '#229ED9',
+        bgGradient: 'linear-gradient(135deg, #2AABEE, #229ED9)',
+        connected: true,
+        category: 'messaging',
+        docsUrl: '/docs',
+    },
     {
         id: 'messenger',
         name: 'Facebook Messenger',
-        description: 'Connect your Facebook Page to receive and respond to customer messages automatically.',
+        description: 'Connect your Facebook Page to receive and respond to Messenger customers through WF1 and WF3.',
         icon: MessageSquare,
         color: '#1877F2',
         bgGradient: 'linear-gradient(135deg, #1877F2, #0D65D9)',
-        connected: true,
-        category: 'messaging',
-        docsUrl: '#',
-    },
-    {
-        id: 'whatsapp',
-        name: 'WhatsApp Business',
-        description: 'Enable WhatsApp messaging for customer support and marketing campaigns.',
-        icon: Phone,
-        color: '#25D366',
-        bgGradient: 'linear-gradient(135deg, #25D366, #128C7E)',
         connected: false,
         category: 'messaging',
-        docsUrl: '#',
+        docsUrl: '/docs',
     },
     {
         id: 'instagram',
@@ -33,9 +49,9 @@ const INTEGRATIONS = [
         icon: Globe,
         color: '#E4405F',
         bgGradient: 'linear-gradient(135deg, #E4405F, #C13584)',
-        connected: true,
+        connected: false,
         category: 'messaging',
-        docsUrl: '#',
+        docsUrl: '/docs',
     },
     {
         id: 'email',
@@ -46,19 +62,7 @@ const INTEGRATIONS = [
         bgGradient: 'linear-gradient(135deg, #EA4335, #C5221F)',
         connected: false,
         category: 'messaging',
-        docsUrl: '#',
-    },
-    {
-        id: 'microMind',
-        name: 'MicroMind Core AI',
-        description: 'Advanced AI orchestration engine powering analytics, lead scoring, and automation.',
-        icon: Bot,
-        color: '#805BE7',
-        bgGradient: 'var(--brand-gradient)',
-        connected: true,
-        category: 'ai',
-        status: 'Active',
-        docsUrl: '#',
+        docsUrl: '/docs',
     },
     {
         id: 'erp',
@@ -69,7 +73,7 @@ const INTEGRATIONS = [
         bgGradient: 'linear-gradient(135deg, #F59E0B, #D97706)',
         connected: false,
         category: 'business',
-        docsUrl: '#',
+        docsUrl: '/docs',
     },
 ];
 
@@ -81,75 +85,95 @@ const CATEGORIES = [
 ];
 
 function IntegrationsPage() {
-    const { t } = useTranslation();
+    const { user } = useAuth();
+    const orgId = getActiveOrganizationId(user);
+
     const [categoryFilter, setCategoryFilter] = useState('all');
     const [connecting, setConnecting] = useState(null);
-    const [integrations, setIntegrations] = useState(INTEGRATIONS);
-    const [orgSettings, setOrgSettings] = useState(null);
+    const [integrations, setIntegrations] = useState(BASE_INTEGRATIONS);
+    const [orgSettings, setOrgSettings] = useState({});
+    const [errorBanner, setErrorBanner] = useState(null);
 
-    // Load integration states from Supabase organizations table
-    useEffect(() => {
-        const loadOrgSettings = async () => {
-            try {
-                const { data } = await supabase
+    const loadIntegrationState = useCallback(async () => {
+        try {
+            const [settingsData, convRes, orgRes] = await Promise.all([
+                leadflowService.getSettings().catch(() => null),
+                supabase
+                    .from('conversations')
+                    .select('channel')
+                    .eq('organizationId', orgId),
+                supabase
                     .from('organizations')
-                    .select('id, settings')
-                    .limit(1)
-                    .single();
+                    .select('id, settings, messengerPageId, autonomyMode')
+                    .eq('id', orgId)
+                    .single(),
+            ]);
 
-                if (data && data.settings) {
-                    setOrgSettings(data.settings);
-                    if (data.settings.integrations) {
-                        setIntegrations(prev => prev.map(item => ({
-                            ...item,
-                            connected: data.settings.integrations[item.id] !== undefined
-                                ? data.settings.integrations[item.id]
-                                : item.connected
-                        })));
+            const resolvedSettings =
+                settingsData?.settings || orgRes?.data?.settings || {};
+            setOrgSettings(resolvedSettings);
+
+            const activeChannels = new Set(
+                (convRes?.data || []).map((c) => String(c.channel || '').toUpperCase())
+            );
+            const hasMessengerPage = Boolean(orgRes?.data?.messengerPageId);
+            const savedFlags = resolvedSettings?.integrations || {};
+
+            setIntegrations(
+                BASE_INTEGRATIONS.map((item) => {
+                    let connected = item.connected;
+                    if (savedFlags[item.id] !== undefined) {
+                        connected = Boolean(savedFlags[item.id]);
+                    } else if (item.id === 'telegram') {
+                        connected = activeChannels.has('TELEGRAM') || item.connected;
+                    } else if (item.id === 'messenger') {
+                        connected = hasMessengerPage || activeChannels.has('MESSENGER');
+                    } else if (item.id === 'instagram') {
+                        connected = activeChannels.has('INSTAGRAM');
+                    } else if (item.id === 'n8nAiEngine') {
+                        connected = true;
                     }
-                }
-            } catch (err) {
-                console.warn('Failed to load organization settings from Supabase:', err);
-            }
-        };
+                    return { ...item, connected };
+                })
+            );
+        } catch (err) {
+            console.warn('Failed to load integration status:', err);
+        }
+    }, [orgId]);
 
-        loadOrgSettings();
-    }, []);
+    useEffect(() => {
+        loadIntegrationState();
+    }, [loadIntegrationState]);
 
     const handleConnect = async (id) => {
         setConnecting(id);
+        setErrorBanner(null);
+
+        const target = integrations.find((i) => i.id === id);
+        const newConnectedState = !target?.connected;
+
+        const updatedIntegrations = {
+            ...(orgSettings?.integrations || {}),
+            [id]: newConnectedState,
+        };
+        const updatedSettings = {
+            ...(orgSettings || {}),
+            integrations: updatedIntegrations,
+        };
 
         try {
-            const target = integrations.find(i => i.id === id);
-            const newConnectedState = !target?.connected;
-
-            // Update local state immediately
-            setIntegrations(prev => prev.map(i =>
-                i.id === id ? { ...i, connected: newConnectedState, status: newConnectedState ? 'Active' : undefined } : i
-            ));
-
-            // Persist to Supabase organizations table settings JSON
-            const updatedIntegrations = {
-                ...(orgSettings?.integrations || {}),
-                [id]: newConnectedState
-            };
-
-            const updatedSettings = {
-                ...(orgSettings || {}),
-                integrations: updatedIntegrations
-            };
-
+            await leadflowService.updateSettings(updatedSettings);
             setOrgSettings(updatedSettings);
-
-            await supabase
-                .from('organizations')
-                .update({
-                    settings: updatedSettings,
-                    updatedAt: new Date().toISOString()
-                })
-                .eq('id', '4d01ebeb-a684-4e84-bb66-a4ed5c76f42c');
+            setIntegrations((prev) =>
+                prev.map((i) => (i.id === id ? { ...i, connected: newConnectedState } : i))
+            );
         } catch (error) {
-            console.error('Error updating integration in Supabase:', error);
+            console.error('Error updating integration settings via Express:', error);
+            setErrorBanner(
+                error?.response?.data?.error ||
+                error?.message ||
+                'Failed to update integration state via Express backend.'
+            );
         } finally {
             setConnecting(null);
         }
@@ -157,7 +181,7 @@ function IntegrationsPage() {
 
     const filtered = categoryFilter === 'all'
         ? integrations
-        : integrations.filter(i => i.category === categoryFilter);
+        : integrations.filter((i) => i.category === categoryFilter);
 
     return (
         <div style={{ padding: '24px 32px', maxWidth: '1100px', margin: '0 auto' }}>
@@ -177,16 +201,26 @@ function IntegrationsPage() {
                     fontSize: '11px', padding: '3px 8px', borderRadius: '6px',
                     background: 'rgba(52,211,153,0.12)', color: '#34D399', fontWeight: 600
                 }}>
-                    Supabase Synced
+                    WF1–WF5 Connected
                 </span>
             </div>
-            <p style={{ margin: '6px 0 28px 0', fontSize: '13px', color: 'var(--text-muted, #888)' }}>
-                Connect your tools and channels to extend LeadFlow's capabilities
+            <p style={{ margin: '6px 0 24px 0', fontSize: '13px', color: 'var(--text-muted, #888)' }}>
+                Manage your n8n AI orchestration engine, messaging channels, and external integrations
             </p>
+
+            {errorBanner && (
+                <div style={{
+                    marginBottom: '18px', padding: '12px 16px', borderRadius: '10px',
+                    background: 'rgba(239, 68, 68, 0.12)', border: '1px solid rgba(239, 68, 68, 0.35)',
+                    color: '#FCA5A5', fontSize: '13px', display: 'flex', alignItems: 'center', gap: '8px'
+                }}>
+                    <AlertCircle size={15} /> {errorBanner}
+                </div>
+            )}
 
             {/* Category Filters */}
             <div style={{ display: 'flex', gap: '6px', marginBottom: '24px', flexWrap: 'wrap' }}>
-                {CATEGORIES.map(cat => (
+                {CATEGORIES.map((cat) => (
                     <button
                         key={cat.id}
                         onClick={() => setCategoryFilter(cat.id)}
@@ -207,22 +241,21 @@ function IntegrationsPage() {
 
             {/* Integration Cards */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: '16px' }}>
-                {filtered.map(integration => {
+                {filtered.map((integration) => {
                     const Icon = integration.icon;
                     return (
-                        <div key={integration.id} style={{
-                            padding: '24px', borderRadius: '14px',
-                            background: 'var(--bg-surface, #1E2025)',
-                            border: integration.connected
-                                ? '1px solid rgba(128, 91, 231,0.3)'
-                                : '1px solid var(--border-subtle, #2a2a2a)',
-                            transition: 'all 0.25s',
-                            position: 'relative', overflow: 'hidden'
-                        }}
-                            onMouseEnter={(e) => { e.currentTarget.style.borderColor = integration.connected ? 'rgba(128, 91, 231,0.5)' : '#444'; e.currentTarget.style.transform = 'translateY(-2px)'; }}
-                            onMouseLeave={(e) => { e.currentTarget.style.borderColor = integration.connected ? 'rgba(128, 91, 231,0.3)' : 'var(--border-subtle, #2a2a2a)'; e.currentTarget.style.transform = 'translateY(0)'; }}
+                        <div
+                            key={integration.id}
+                            style={{
+                                padding: '24px', borderRadius: '14px',
+                                background: 'var(--bg-surface, #1E2025)',
+                                border: integration.connected
+                                    ? '1px solid rgba(128, 91, 231,0.3)'
+                                    : '1px solid var(--border-subtle, #2a2a2a)',
+                                transition: 'all 0.25s',
+                                position: 'relative', overflow: 'hidden'
+                            }}
                         >
-                            {/* Status indicator dot */}
                             {integration.connected && (
                                 <div style={{
                                     position: 'absolute', top: '16px', right: '16px',
@@ -236,7 +269,6 @@ function IntegrationsPage() {
                                 </div>
                             )}
 
-                            {/* Icon + Name */}
                             <div style={{ display: 'flex', alignItems: 'center', gap: '14px', marginBottom: '14px' }}>
                                 <div style={{
                                     width: '44px', height: '44px', borderRadius: '12px',
@@ -256,7 +288,6 @@ function IntegrationsPage() {
                                 </div>
                             </div>
 
-                            {/* Description */}
                             <p style={{
                                 margin: '0 0 20px 0', fontSize: '12px', color: 'var(--text-muted, #888)',
                                 lineHeight: 1.6, minHeight: '38px'
@@ -264,7 +295,6 @@ function IntegrationsPage() {
                                 {integration.description}
                             </p>
 
-                            {/* Actions */}
                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: '14px', borderTop: '1px solid var(--border-subtle, #222)' }}>
                                 <a
                                     href={integration.docsUrl}

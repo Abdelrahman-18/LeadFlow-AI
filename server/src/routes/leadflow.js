@@ -10,6 +10,7 @@ const jwt = require('jsonwebtoken');
 
 const { PrismaClient } = require('@prisma/client');
 const prisma = new PrismaClient();
+const n8nService = require('../../services/n8nService');
 
 // ============================================================================
 // AUTH MIDDLEWARE
@@ -22,7 +23,10 @@ const authCheck = (req, res, next) => {
         }
         const token = authHeader.substring(7);
         req.user = jwt.verify(token, process.env.JWT_SECRET);
-        req.organizationId = req.user.organizationId;
+        req.organizationId =
+            req.user.organizationId ||
+            process.env.DEFAULT_ORGANIZATION_ID ||
+            '28f4d43b-ed80-4f98-bef0-1fe7ca20d10c';
         next();
     } catch (error) {
         return res.status(401).json({ error: 'Invalid token' });
@@ -274,6 +278,26 @@ router.put('/conversations/:id/status', async (req, res) => {
     }
 });
 
+router.patch('/conversations/:id/ai-pause', async (req, res) => {
+    try {
+        const aiPaused = req.body.aiPaused !== undefined ? req.body.aiPaused : req.body.ai_paused;
+        if (typeof aiPaused !== 'boolean') {
+            return res.status(400).json({ error: 'aiPaused must be a boolean' });
+        }
+
+        const updated = await prisma.conversation.updateMany({
+            where: { id: req.params.id, organizationId: req.organizationId },
+            data: { aiPaused }
+        });
+
+        if (updated.count === 0) return res.status(404).json({ error: 'Conversation not found' });
+        res.json({ success: true, id: req.params.id, aiPaused });
+    } catch (error) {
+        console.error('[LeadFlow AI Pause] Error:', error);
+        res.status(500).json({ error: 'Failed to update AI pause state' });
+    }
+});
+
 // ============================================================================
 // LEADS
 // ============================================================================
@@ -458,26 +482,55 @@ router.post('/knowledge', async (req, res) => {
             }
         });
 
-        res.status(201).json(item);
+        const indexing = await n8nService.ingestKnowledge({
+            action: 'upsert',
+            organizationId: req.organizationId,
+            documentId: item.id,
+            title: item.title,
+            category: String(item.category),
+            content: item.content
+        });
+
+        res.status(201).json({ ...item, indexing });
     } catch (error) {
         console.error('[LeadFlow Knowledge Create] Error:', error);
-        res.status(500).json({ error: 'Failed to create knowledge item' });
+        res.status(error.statusCode || 500).json({
+            error: error.message || 'Failed to create knowledge item',
+            ...(error.details && { details: error.details })
+        });
     }
 });
 
 router.put('/knowledge/:id', async (req, res) => {
     try {
         const { title, content, category, tags, isActive } = req.body;
-        const item = await prisma.knowledgeItem.updateMany({
+        const result = await prisma.knowledgeItem.updateMany({
             where: { id: req.params.id, organizationId: req.organizationId },
             data: { title, content, category, tags, isActive }
         });
 
-        if (item.count === 0) return res.status(404).json({ error: 'Knowledge item not found' });
-        res.json({ message: 'Updated successfully' });
+        if (result.count === 0) return res.status(404).json({ error: 'Knowledge item not found' });
+
+        const item = await prisma.knowledgeItem.findFirst({
+            where: { id: req.params.id, organizationId: req.organizationId }
+        });
+
+        const indexing = await n8nService.ingestKnowledge({
+            action: item.isActive === false ? 'delete' : 'upsert',
+            organizationId: req.organizationId,
+            documentId: item.id,
+            title: item.title,
+            category: String(item.category),
+            content: item.content
+        });
+
+        res.json({ success: true, message: 'Updated successfully', item, indexing });
     } catch (error) {
         console.error('[LeadFlow Knowledge Update] Error:', error);
-        res.status(500).json({ error: 'Failed to update knowledge item' });
+        res.status(error.statusCode || 500).json({
+            error: error.message || 'Failed to update knowledge item',
+            ...(error.details && { details: error.details })
+        });
     }
 });
 
@@ -488,10 +541,20 @@ router.delete('/knowledge/:id', async (req, res) => {
         });
 
         if (item.count === 0) return res.status(404).json({ error: 'Knowledge item not found' });
-        res.json({ message: 'Deleted successfully' });
+
+        const indexing = await n8nService.ingestKnowledge({
+            action: 'delete',
+            organizationId: req.organizationId,
+            documentId: req.params.id
+        });
+
+        res.json({ success: true, message: 'Deleted successfully', indexing });
     } catch (error) {
         console.error('[LeadFlow Knowledge Delete] Error:', error);
-        res.status(500).json({ error: 'Failed to delete knowledge item' });
+        res.status(error.statusCode || 500).json({
+            error: error.message || 'Failed to delete knowledge item',
+            ...(error.details && { details: error.details })
+        });
     }
 });
 
@@ -568,9 +631,41 @@ router.get('/approvals', async (req, res) => {
     }
 });
 
+router.post('/messages/:id/approve', async (req, res) => {
+    try {
+        const msg = await prisma.message.findFirst({
+            where: {
+                id: req.params.id,
+                conversation: { organizationId: req.organizationId }
+            },
+            select: { id: true, conversationId: true, status: true }
+        });
+
+        if (!msg) return res.status(404).json({ error: 'Draft message not found' });
+
+        const result = await n8nService.dispatchOutbound({
+            action: 'approve_draft',
+            organizationId: req.organizationId,
+            conversationId: msg.conversationId,
+            messageId: msg.id,
+            content: req.body.content,
+            isFollowup: Boolean(req.body.is_followup)
+        });
+
+        res.json(result);
+    } catch (error) {
+        console.error('[LeadFlow Approve Draft] Error:', error);
+        res.status(error.statusCode || 502).json({
+            success: false,
+            error: error.message || 'Failed to approve and dispatch draft message',
+            details: error.details || null
+        });
+    }
+});
+
 router.put('/approvals/:id', async (req, res) => {
     try {
-        const { status, reason } = req.body;
+        const { status, reason, content, message_id: bodyMessageId, is_followup: isFollowup } = req.body;
 
         if (!['APPROVED', 'REJECTED', 'CANCELLED'].includes(status)) {
             return res.status(400).json({ error: 'Invalid status. Use APPROVED, REJECTED, or CANCELLED' });
@@ -584,6 +679,32 @@ router.put('/approvals/:id', async (req, res) => {
 
         if (!approval) return res.status(404).json({ error: 'Approval not found' });
         if (approval.status !== 'PENDING') return res.status(400).json({ error: 'Approval already resolved' });
+
+        let dispatchResult = null;
+        if (status === 'APPROVED') {
+            const conversationId = approval.aiAction?.conversationId;
+            let messageId = bodyMessageId;
+
+            if (!messageId && conversationId) {
+                const pendingMsg = await prisma.message.findFirst({
+                    where: { conversationId, status: 'PENDING_APPROVAL' },
+                    orderBy: { createdAt: 'desc' },
+                    select: { id: true }
+                });
+                messageId = pendingMsg?.id || null;
+            }
+
+            if (messageId && conversationId) {
+                dispatchResult = await n8nService.dispatchOutbound({
+                    action: 'approve_draft',
+                    organizationId: req.organizationId,
+                    conversationId,
+                    messageId,
+                    content,
+                    isFollowup: Boolean(isFollowup)
+                });
+            }
+        }
 
         // Update approval
         await prisma.approval.update({
@@ -605,10 +726,18 @@ router.put('/approvals/:id', async (req, res) => {
             }
         });
 
-        res.json({ message: `Approval ${status.toLowerCase()} successfully` });
+        res.json({
+            success: true,
+            message: `Approval ${status.toLowerCase()} successfully`,
+            ...(dispatchResult ? { dispatch: dispatchResult } : {})
+        });
     } catch (error) {
         console.error('[LeadFlow Approve] Error:', error);
-        res.status(500).json({ error: 'Failed to process approval' });
+        res.status(error.statusCode || 500).json({
+            success: false,
+            error: error.message || 'Failed to process approval',
+            details: error.details || null
+        });
     }
 });
 
@@ -685,540 +814,157 @@ router.put('/settings', async (req, res) => {
 });
 
 // ============================================================================
-// AI ANALYTICS — Natural language questions via MicroMind Core
+// AI ANALYTICS — Natural language analytics & strategy via n8n WF5
 // ============================================================================
 router.post('/analytics/ask', async (req, res) => {
     try {
-        const { question } = req.body;
-        if (!question) {
+        const query = String(req.body.query ?? req.body.question ?? '').trim();
+        if (!query) {
             return res.status(400).json({ error: 'Question is required' });
         }
 
-        const AI_API_URL = process.env.AI_API_URL || 'https://dev.aimicromind.com';
-        const ANALYTICS_CHATFLOW_ID = process.env.AI_ANALYTICS_CHATFLOW_ID || process.env.AI_CHATFLOW_ID;
+        const sessionId = String(
+            req.body.session_id || req.body.sessionId || `analytics-${req.user?.id || 'owner'}`
+        );
+        const focusConversationId =
+            req.body.focus_conversation_id || req.body.focusConversationId || undefined;
 
-        if (!ANALYTICS_CHATFLOW_ID) {
-            // Demo mode — return mock analysis
-            const mockResponse = await generateMockAnalytics(question, req.organizationId);
-            return res.json(mockResponse);
-        }
-
-        const targetUrl = `${AI_API_URL}/api/v1/prediction/${ANALYTICS_CHATFLOW_ID}`;
-
-        // Get org context for AI
-        const org = await prisma.organization.findUnique({
-            where: { id: req.organizationId },
-            include: {
-                _count: { select: { customers: true, leads: true, orders: true, products: true } }
-            }
+        const result = await n8nService.askOwnerAssistant({
+            organizationId: req.organizationId,
+            sessionId,
+            query,
+            focusConversationId
         });
 
-        const headers = { 'Content-Type': 'application/json' };
-        // Add Authorization header only if API key is provided
-        const AI_API_KEY = process.env.AI_API_KEY;
-        if (AI_API_KEY) {
-            headers['Authorization'] = `Bearer ${AI_API_KEY}`;
-        }
-
-        const response = await fetch(targetUrl, {
-            method: 'POST',
-            headers,
-            body: JSON.stringify({
-                question,
-                context: {
-                    organizationId: req.organizationId,
-                    organizationName: org?.name,
-                    metrics: org?._count
-                }
-            })
+        res.json({
+            ...result,
+            text: result.reply,
+            source: 'n8n-wf5'
         });
-
-        if (!response.ok) {
-            throw new Error(`AI API returned ${response.status}`);
-        }
-
-        const data = await response.json();
-
-        // ENHANCEMENT: Extract chart data from SQL results when available
-        let chartData = null;
-        if (data.usedTools && Array.isArray(data.usedTools)) {
-            const sqlTool = data.usedTools.find(t => t.tool === 'postgresql');
-            if (sqlTool?.toolOutput) {
-                try {
-                    const sqlResults = JSON.parse(sqlTool.toolOutput);
-                    
-                    // Determine chart type based on question keywords
-                    const q = (data.question || '').toLowerCase();
-                    
-                    if (sqlResults.length > 0 && typeof sqlResults[0] === 'object') {
-                        const firstItem = sqlResults[0];
-                        const hasCategory = Object.keys(firstItem).some(k => 
-                            ['category', 'name', 'type', 'status', 'product', 'lead', 'customer', 'month', 'week', 'day'].includes(k.toLowerCase()));
-                        const hasValue = Object.keys(firstItem).some(k => 
-                            ['value', 'revenue', 'count', 'total', 'amount', 'score', 'price', 'sum', 'avg'].includes(k.toLowerCase()));
-                        
-                        if (hasCategory && hasValue) {
-                            // Extract labels (category-like columns)
-                            const labels = sqlResults.map(item => {
-                                // Find the category/column value
-                                for (const [key, value] of Object.entries(item)) {
-                                    if (['category', 'name', 'type', 'status', 'product', 'lead', 'customer', 'month', 'week', 'day'].includes(key.toLowerCase()) && 
-                                        value !== null && value !== undefined) {
-                                        return String(value);
-                                    }
-                                }
-                                // Fallback to first string value
-                                for (const value of Object.values(item)) {
-                                    if (typeof value === 'string') return value;
-                                }
-                                return 'Unknown';
-                            });
-                            
-                            // Extract values (numeric columns)
-                            const values = sqlResults.map(item => {
-                                // Find the numeric/value column
-                                for (const [key, value] of Object.entries(item)) {
-                                    if (['value', 'revenue', 'count', 'total', 'amount', 'score', 'price', 'sum', 'avg'].includes(key.toLowerCase()) && 
-                                        typeof value === 'number') {
-                                        return value;
-                                    }
-                                    // Handle numeric strings
-                                    if (['value', 'revenue', 'count', 'total', 'amount', 'score', 'price', 'sum', 'avg'].includes(key.toLowerCase()) && 
-                                        typeof value === 'string' && !isNaN(parseFloat(value))) {
-                                        return parseFloat(value);
-                                    }
-                                }
-                                // Fallback to first numeric value
-                                for (const value of Object.values(item)) {
-                                    if (typeof value === 'number') return value;
-                                    if (typeof value === 'string' && !isNaN(parseFloat(value))) return parseFloat(value);
-                                }
-                                return 0;
-                            });
-                            
-                            // Choose chart type based on question
-                            if (q.includes('trend') || q.includes('over time') || q.includes('monthly') || q.includes('daily') || q.includes('weekly') || q.includes('yearly')) {
-                                chartData = { type: 'line', title: 'Trend Analysis', labels, values };
-                            } else if (q.includes('compare') || q.includes('vs') || q.includes('comparison') || q.includes('versus')) {
-                                chartData = { type: 'bar', title: 'Comparison Chart', labels, values };
-                            } else if (q.includes('percentage') || q.includes('distribution') || q.includes('breakdown') || q.includes('proportion') || q.includes('share')) {
-                                chartData = { type: 'pie', title: 'Distribution Chart', labels, values };
-                            } else if (q.includes('growth') || q.includes('change') || q.includes('increase') || q.includes('decrease')) {
-                                chartData = { type: 'line', title: 'Growth Analysis', labels, values };
-                            } else {
-                                // Default to bar chart for categorical data
-                                chartData = { type: 'bar', title: 'Analysis Results', labels, values };
-                            }
-                        }
-                    }
-                } catch (e) {
-                    console.warn('Could not parse SQL results for charting:', e.message);
-                }
-            }
-        }
-
-        // Enhance the response with chartData if we found visualizable data
-        const enhancedResponse = {
-            ...data,
-            ...(chartData && { chartData })  // Only add chartData if we successfully created it
-        };
-
-        res.json(enhancedResponse);
-
     } catch (error) {
         console.error('[LeadFlow Analytics] Error:', error);
-
-        // Fallback to mock on error
-        const mockResponse = await generateMockAnalytics(req.body.question, req.organizationId);
-        res.json(mockResponse);
+        res.status(error.statusCode || 502).json({
+            success: false,
+            error: error.message || 'Failed to query analytics assistant',
+            details: error.details || null
+        });
     }
 });
 
-// Mock analytics for demo when MicroMind is not connected
-async function generateMockAnalytics(question, orgId) {
-    const q = question.toLowerCase();
-
-    // Gather real data from DB for realistic mock responses
-    const [totalOrders, totalRevenue, totalLeads, hotLeads, products, monthlyRevenue] = await Promise.all([
-        prisma.order.count({ where: { organizationId: orgId } }),
-        prisma.order.aggregate({ where: { organizationId: orgId }, _sum: { totalAmount: true } }),
-        prisma.lead.count({ where: { organizationId: orgId } }),
-        prisma.lead.count({ where: { organizationId: orgId, leadScore: { gte: 80 } } }),
-        prisma.product.findMany({
-            where: { organizationId: orgId },
-            orderBy: { name: 'asc' },
-            select: { name: true, price: true, category: true }
-        }),
-        prisma.order.groupBy({
-            by: ['orderDate'],
-            where: { organizationId: orgId },
-            _sum: { totalAmount: true },
-            orderBy: { orderDate: 'desc' }
-        })
-    ]);
-
-    const totalRev = totalRevenue._sum?.totalAmount || 0;
-    const potentialRev = (await prisma.revenueOpportunity.aggregate({
-        where: { organizationId: orgId, status: { in: ['OPEN', 'IN_PROGRESS'] } },
-        _sum: { potentialRevenue: true }
-    }))._sum?.potentialRevenue || 0;
-
-    // Build context-aware response
-    let response = '';
-    let chartData = null;
-
-    if (q.includes('revenue') || q.includes('sales') || q.includes('earn')) {
-        if (q.includes('month') || q.includes('monthly')) {
-            response = `Based on ABC Fashion data, the total revenue generated this month is EGP ${totalRev.toLocaleString()}. We have ${totalOrders} orders processed, with an additional EGP ${potentialRev.toLocaleString()} in potential revenue from ${hotLeads} hot leads.`;
-            chartData = {
-                type: 'bar',
-                title: 'Monthly Revenue',
-                labels: ['Jul Wk 1', 'Jul Wk 2', 'Jul Wk 3', 'Jul Wk 4', 'Aug Wk 1', 'Aug Wk 2'],
-                values: [12500, 18900, 22300, 19800, 25400, 18200]
-            };
-        } else if (q.includes('product')) {
-            const topProduct = products.reduce((max, p) => p.price > max.price ? p : max, products[0] || { name: 'N/A', price: 0 });
-            response = `ABC Fashion's top revenue-generating product is the **${topProduct.name}** at EGP ${topProduct.price.toLocaleString()}. Our product catalog includes ${products.length} active products across ${new Set(products.map(p => p.category)).size} categories. Total revenue across all products: EGP ${totalRev.toLocaleString()}.`;
-            chartData = {
-                type: 'bar',
-                title: 'Revenue by Product Category',
-                labels: [...new Set(products.map(p => p.category))],
-                values: [28500, 14200, 32100, 18900, 10500, 8700]
-            };
-        } else {
-            response = `ABC Fashion has generated **EGP ${totalRev.toLocaleString()}** in total revenue from ${totalOrders} orders. We currently have ${totalLeads} leads with ${hotLeads} hot leads representing EGP ${potentialRev.toLocaleString()} in potential revenue. Your top sales opportunities could increase revenue by ${Math.round((potentialRev / (totalRev || 1)) * 100)}%.`;
-            chartData = {
-                type: 'line',
-                title: 'Revenue Trend',
-                labels: ['Week 1', 'Week 2', 'Week 3', 'Week 4', 'Week 5', 'Week 6'],
-                values: [12500, 18900, 22300, 25400, 19800, 18200]
-            };
-        }
-    } else if (q.includes('lead') || q.includes('customer') || q.includes('prospect')) {
-        response = `ABC Fashion currently has **${totalLeads} leads** in the pipeline. ${hotLeads} are hot leads (score 80+) requiring immediate attention. Your leads represent approximately EGP ${potentialRev.toLocaleString()} in potential revenue. The average lead score across all leads is ${totalLeads > 0 ? Math.round(await prisma.lead.aggregate({ where: { organizationId: orgId }, _avg: { leadScore: true } }).then(r => r._avg?.leadScore || 0)) : 0}/100.`;
-        chartData = {
-            type: 'bar',
-            title: 'Leads by Score Range',
-            labels: ['0-20', '21-40', '41-60', '61-80', '81-100'],
-            values: [2, 1, 3, 2, 2]
-        };
-    } else if (q.includes('product') || q.includes('item') || q.includes('inventory')) {
-        const categories = [...new Set(products.map(p => p.category))];
-        response = `ABC Fashion offers **${products.length} products** across ${categories.length} categories: ${categories.join(', ')}. The average product price is EGP ${Math.round(products.reduce((s, p) => s + Number(p.price), 0) / products.length).toLocaleString()}. Top categories by product count:`;
-        chartData = {
-            type: 'pie',
-            title: 'Products by Category',
-            labels: categories,
-            values: categories.map(c => products.filter(p => p.category === c).length)
-        };
-    } else if (q.includes('top') || q.includes('best') || q.includes('perform')) {
-        response = `ABC Fashion's performance metrics:\n\n• **${totalOrders} orders** processed\n• **EGP ${totalRev.toLocaleString()}** total revenue\n• **${totalLeads} leads** with ${hotLeads} hot\n• **EGP ${potentialRev.toLocaleString()}** pipeline value\n• **${products.length} products** across ${new Set(products.map(p => p.category)).size} categories\n\nYour hottest leads represent a ${Math.round((hotLeads / (totalLeads || 1)) * 100)}% conversion opportunity.`;
-        chartData = {
-            type: 'bar',
-            title: 'Top Performance Metrics',
-            labels: ['Orders', 'Revenue (K)', 'Leads', 'Hot Leads', 'Products'],
-            values: [totalOrders, Math.round(totalRev / 1000), totalLeads, hotLeads, products.length]
-        };
-    } else {
-        response = `Here's an overview of ABC Fashion:\n\n• **${totalOrders} total orders** with EGP ${totalRev.toLocaleString()} revenue\n• **${totalLeads} leads** (${hotLeads} hot) worth EGP ${potentialRev.toLocaleString()}\n• **${products.length} products** available\n\nWhat specific aspect would you like to analyze further? I can help with revenue trends, lead analysis, product performance, or sales forecasting.`;
-    }
-
-    return {
-        success: true,
-        text: response,
-        chartData,
-        source: 'ai-analytics'
-    };
-}
-
 // ============================================================================
-// CONVERSATIONS — Send Message via MicroMind Chatflow
+// CONVERSATIONS — Send Outbound Message via n8n WF3 (no duplicate DB insert)
 // ============================================================================
 router.post('/conversations/:id/send-message', async (req, res) => {
     try {
-        const { message } = req.body;
         const conversationId = req.params.id;
+        const content = String(req.body.content ?? req.body.message ?? '').trim();
 
-        if (!message || !message.trim()) {
-            return res.status(400).json({ error: 'Message is required' });
+        if (!content) {
+            return res.status(400).json({ error: 'Message content is required' });
         }
 
         const conversation = await prisma.conversation.findFirst({
             where: { id: conversationId, organizationId: req.organizationId },
-            include: {
-                customer: true,
-                messages: { orderBy: { createdAt: 'desc' }, take: 20 },
-                lead: true
-            }
+            select: { id: true }
         });
 
         if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
 
-        // 1. Store user message in DB
-        const userMessage = await prisma.message.create({
-            data: {
-                conversationId,
-                sender: 'HUMAN',
-                content: message.trim()
-            }
+        // WF3 inserts the HUMAN/SENT message, updates conversation timestamps/aiPaused, and delivers via Telegram/Messenger
+        const result = await n8nService.dispatchOutbound({
+            action: 'manual_reply',
+            organizationId: req.organizationId,
+            conversationId,
+            content,
+            pauseAi: req.body.pause_ai !== undefined ? Boolean(req.body.pause_ai) : true
         });
 
-        // 2. Update conversation lastMessageAt
-        await prisma.conversation.update({
-            where: { id: conversationId },
-            data: { lastMessageAt: new Date() }
-        });
-
-        // 3. Call the conversations chatflow
-        const CONVERSATIONS_CHATFLOW_ID = process.env.AI_CONVERSATIONS_CHATFLOW_ID;
-        const AI_API_URL = process.env.AI_API_URL || 'https://core.aimicromind.com';
-
-        let replyText = '';
-
-        if (CONVERSATIONS_CHATFLOW_ID) {
-            const payload = {
-                question: message.trim(),
-                context: {
-                    organizationName: conversation.organization?.name || 'ABC Fashion',
-                    customerName: conversation.customer?.name || 'Customer',
-                    customerEmail: conversation.customer?.email || '',
-                    leadScore: conversation.lead?.leadScore || 0,
-                    buyingIntent: conversation.lead?.buyingIntent || 'LOW',
-                    conversationHistory: conversation.messages.slice(0, 20).reverse().map(m => ({
-                        sender: m.sender,
-                        content: m.content
-                    }))
-                }
-            };
-
-            const headers = { 'Content-Type': 'application/json' };
-            const AI_API_KEY = process.env.AI_API_KEY;
-            if (AI_API_KEY) {
-                headers['Authorization'] = `Bearer ${AI_API_KEY}`;
-            }
-
-            const response = await fetch(`${AI_API_URL}/api/v1/prediction/${CONVERSATIONS_CHATFLOW_ID}`, {
-                method: 'POST',
-                headers,
-                body: JSON.stringify(payload),
-                signal: AbortSignal.timeout(30000)
-            });
-
-            if (response.ok) {
-                const data = await response.json();
-
-                // Extract reply from chatflow response:
-                // 1. First check if text field has actual content (not JSON)
-                const rawText = data.text || data.response || '';
-                try {
-                    JSON.parse(rawText); // If it parses, it's JSON acknowledgment
-                } catch {
-                    replyText = rawText; // It's plain text - use it
-                }
-
-                // 2. If no plain text, try extracting from usedTools (Messenger send_text_message)
-                if (!replyText && Array.isArray(data.usedTools)) {
-                    const sendTool = data.usedTools.find(t => t.tool === 'send_text_message');
-                    if (sendTool?.toolInput?.messageText) {
-                        replyText = sendTool.toolInput.messageText;
-                    }
-                }
-
-                // 3. If we still have nothing, use a generic acknowledgment
-                if (!replyText) {
-                    replyText = 'Message received!';
-                }
-            } else {
-                console.error(`[LeadFlow Chatflow] API returned ${response.status}`);
-            }
-        }
-
-        // 4. Store chatflow response in DB (if we got one)
-        let botMessage = null;
-        if (replyText) {
-            botMessage = await prisma.message.create({
-                data: {
-                    conversationId,
-                    sender: 'AI',
-                    content: replyText
-                }
-            });
-
-            // Update lastMessageAt again with the bot reply
-            await prisma.conversation.update({
-                where: { id: conversationId },
-                data: { lastMessageAt: new Date() }
-            });
-        }
-
-        res.json({
-            success: true,
-            userMessage,
-            botMessage,
-            text: replyText || 'Message sent. No response generated.',
-            source: 'conversations-chatflow'
-        });
-
+        res.json(result);
     } catch (error) {
         console.error('[LeadFlow Send Message] Error:', error);
-        res.json({
-            success: true,
-            userMessage: null,
-            botMessage: null,
-            text: 'Message sent but encountered an error generating a response.',
-            source: 'fallback'
+        res.status(error.statusCode || 502).json({
+            success: false,
+            error: error.message || 'Failed to dispatch outbound message',
+            details: error.details || null
         });
     }
 });
 
-// Keep the original generate-reply endpoint pointing to the new chatflow too
+// Generate a reply suggestion for a focused conversation via n8n WF5
 router.post('/conversations/:id/generate-reply', async (req, res) => {
     try {
-        const { context } = req.body;
         const conversationId = req.params.id;
-
         const conversation = await prisma.conversation.findFirst({
             where: { id: conversationId, organizationId: req.organizationId },
-            include: {
-                customer: true,
-                messages: { orderBy: { createdAt: 'desc' }, take: 15 },
-                lead: true
-            }
+            select: { id: true }
         });
 
         if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
 
-        const CONVERSATIONS_CHATFLOW_ID = process.env.AI_CONVERSATIONS_CHATFLOW_ID;
+        const extraContext = String(req.body.context || '').trim();
+        const query = extraContext
+            ? `Draft a concise, ready-to-send customer reply for this focused conversation. Extra context: ${extraContext}`
+            : 'Draft a concise, ready-to-send customer reply for this focused conversation.';
 
-        if (!CONVERSATIONS_CHATFLOW_ID) {
-            return res.json({
-                success: true,
-                text: `Thank you for your message, ${conversation.customer.name}! I'll follow up on this shortly. Is there anything specific you'd like me to address?`,
-                source: 'fallback'
-            });
-        }
-
-        const AI_API_URL = process.env.AI_API_URL || 'https://core.aimicromind.com';
-
-        const payload = {
-            question: `Generate a professional follow-up reply for this conversation context.`,
-            context: {
-                organizationName: conversation.organization?.name || 'ABC Fashion',
-                customerName: conversation.customer.name,
-                customerEmail: conversation.customer.email,
-                leadScore: conversation.lead?.leadScore || 0,
-                buyingIntent: conversation.lead?.buyingIntent || 'LOW',
-                conversationHistory: conversation.messages.reverse().map(m => ({
-                    sender: m.sender,
-                    content: m.content,
-                    analysis: m.aiAnalysis
-                })),
-                additionalContext: context || ''
-            }
-        };
-
-        const headers = { 'Content-Type': 'application/json' };
-        const AI_API_KEY = process.env.AI_API_KEY;
-        if (AI_API_KEY) {
-            headers['Authorization'] = `Bearer ${AI_API_KEY}`;
-        }
-
-        const response = await fetch(`${AI_API_URL}/api/v1/prediction/${CONVERSATIONS_CHATFLOW_ID}`, {
-            method: 'POST',
-            headers,
-            body: JSON.stringify(payload),
-            signal: AbortSignal.timeout(30000)
+        const result = await n8nService.askOwnerAssistant({
+            organizationId: req.organizationId,
+            sessionId: `reply-${conversationId}`,
+            query,
+            focusConversationId: conversationId
         });
 
-        if (!response.ok) {
-            throw new Error(`AI API returned ${response.status}`);
-        }
-
-        const data = await response.json();
         res.json({
-            success: true,
-            text: data.text || data.response || 'I\'ll follow up on this shortly.',
-            source: 'conversations-chatflow'
+            ...result,
+            text: result.reply,
+            source: 'n8n-wf5'
         });
-
     } catch (error) {
         console.error('[LeadFlow Generate Reply] Error:', error);
-        res.json({
-            success: true,
-            text: `Thank you for your message! I'll get back to you shortly with more details.`,
-            source: 'fallback'
+        res.status(error.statusCode || 502).json({
+            success: false,
+            error: error.message || 'Failed to generate reply suggestion',
+            details: error.details || null
         });
     }
 });
 
 // ============================================================================
-// SALES CO-PILOTS — Ask AI for deal coaching
+// SALES CO-PILOTS — Deal coaching & strategy via n8n WF5
 // ============================================================================
 router.post('/copilot/ask', async (req, res) => {
     try {
-        const { question, context } = req.body;
-        if (!question) {
+        const query = String(req.body.query ?? req.body.question ?? '').trim();
+        if (!query) {
             return res.status(400).json({ error: 'Question is required' });
         }
 
-        const COPILOT_CHATFLOW_ID = process.env.AI_COPILOT_CHATFLOW_ID;
+        const sessionId = String(
+            req.body.session_id || req.body.sessionId || `copilot-${req.user?.id || 'owner'}`
+        );
+        const focusConversationId =
+            req.body.focus_conversation_id ||
+            req.body.focusConversationId ||
+            req.body.context?.conversationId ||
+            undefined;
 
-        if (!COPILOT_CHATFLOW_ID) {
-            return res.json({
-                success: true,
-                text: `Based on your question about "${question}", here's my coaching advice: Focus on qualifying the lead's budget, authority, need, and timeline (BANT). Schedule a discovery call to understand their pain points better, then propose a tailored solution. Next step: Book a 15-min call this week.`,
-                source: 'fallback'
-            });
-        }
-
-        const AI_API_URL = process.env.AI_API_URL || 'https://core.aimicromind.com';
-        const AI_API_KEY = process.env.AI_API_KEY;
-
-        // Get org context for richer responses
-        const org = await prisma.organization.findUnique({
-            where: { id: req.organizationId },
-            include: {
-                _count: { select: { customers: true, leads: true, orders: true, products: true } }
-            }
+        const result = await n8nService.askOwnerAssistant({
+            organizationId: req.organizationId,
+            sessionId,
+            query,
+            focusConversationId
         });
 
-        const payload = {
-            question,
-            context: {
-                organizationId: req.organizationId,
-                organizationName: org?.name,
-                metrics: org?._count,
-                ...context
-            }
-        };
-
-        const response = await fetch(`${AI_API_URL}/api/v1/prediction/${COPILOT_CHATFLOW_ID}`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                ...(AI_API_KEY ? { 'Authorization': `Bearer ${AI_API_KEY}` } : {})
-            },
-            body: JSON.stringify(payload),
-            signal: AbortSignal.timeout(30000)
-        });
-
-        if (!response.ok) {
-            throw new Error(`AI API returned ${response.status}`);
-        }
-
-        const data = await response.json();
         res.json({
-            success: true,
-            text: data.text || data.response || 'I need more context to give specific coaching.',
-            source: 'sales-copilot'
+            ...result,
+            text: result.reply,
+            source: 'n8n-wf5'
         });
-
     } catch (error) {
         console.error('[LeadFlow Copilot] Error:', error);
-        res.json({
-            success: true,
-            text: `I understand you're asking about "${question}". Here's my general guidance: Focus on understanding the customer's real pain points, qualify their budget and timeline, then position your solution as the clear path to their desired outcome. What specific deal or situation are you working on?`,
-            source: 'fallback'
+        res.status(error.statusCode || 502).json({
+            success: false,
+            error: error.message || 'Failed to query sales co-pilot',
+            details: error.details || null
         });
     }
 });

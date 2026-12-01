@@ -1,0 +1,535 @@
+{
+  "id": "dCrNU1RqsAut1Pk2",
+  "name": "WF4 - Knowledge Base Ingestion Pipeline",
+  "active": true,
+  "versionId": "47edbda5-3796-4f3d-86c9-76c9833ee092",
+  "nodes": [
+    {
+      "id": "d4000000-0001-4000-8000-000000000001",
+      "name": "KB Ingest Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        160,
+        300
+      ],
+      "webhookId": "d4000000-0001-4000-8000-000000000001",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "kb-ingest",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "d4000000-0002-4000-8000-000000000002",
+      "name": "Verify Internal API Secret",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        420,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-wf4-secret",
+              "leftValue": "={{ $json.headers['x-leadflow-secret'] }}",
+              "rightValue": "={{ $env.LEADFLOW_WEBHOOK_SECRET || 'leadflow_dev_secret' }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "d4000000-0003-4000-8000-000000000003",
+      "name": "Reject Unauthorized",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        480
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{ \"success\": false, \"error\": \"Unauthorized webhook request\" }",
+        "options": {
+          "responseCode": 401
+        }
+      }
+    },
+    {
+      "id": "d4000000-0004-4000-8000-000000000004",
+      "name": "Verify Tenant Exists",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        680,
+        260
+      ],
+      "alwaysOutputData": true,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT id AS organization_id, name AS organization_name\nFROM public.organizations\nWHERE id = $1\nLIMIT 1;",
+        "options": {
+          "queryReplacement": "={{ [$('KB Ingest Webhook').item.json.body.organization_id || $('KB Ingest Webhook').item.json.body.tenant_id || ''] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "kIqnimgU6oN5qAnX",
+          "name": "Postgres (Read/Write)"
+        }
+      }
+    },
+    {
+      "id": "d4000000-0005-4000-8000-000000000005",
+      "name": "Validate Ingestion Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        940,
+        260
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const req = $('KB Ingest Webhook').item.json.body || {};\nconst org = $json || {};\nconst action = (req.action || '').trim().toLowerCase();\n\nif (!org.organization_id) {\n  return [{ json: { is_valid: false, status_code: 404, error_message: 'Organization not found' } }];\n}\nif (action !== 'upsert' && action !== 'delete') {\n  return [{ json: { is_valid: false, status_code: 400, error_message: 'Invalid action. Use upsert or delete.' } }];\n}\nif (!req.document_id || !String(req.document_id).trim()) {\n  return [{ json: { is_valid: false, status_code: 400, error_message: 'document_id is required' } }];\n}\n\nconst cleanContent = typeof req.content === 'string'\n  ? req.content.replace(/\\r\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim()\n  : '';\n\nif (action === 'upsert' && !cleanContent) {\n  return [{ json: { is_valid: false, status_code: 400, error_message: 'content cannot be empty for upsert' } }];\n}\n\nreturn [{\n  json: {\n    is_valid: true,\n    action,\n    organization_id: String(org.organization_id),\n    document_id: String(req.document_id).trim(),\n    title: String(req.title || 'Untitled Document').trim(),\n    category: String(req.category || 'general').trim(),\n    content: cleanContent,\n    updated_at: new Date().toISOString()\n  }\n}];"
+      }
+    },
+    {
+      "id": "d4000000-0006-4000-8000-000000000006",
+      "name": "Is Payload Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1200,
+        260
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-wf4-valid",
+              "leftValue": "={{ $json.is_valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "d4000000-0007-4000-8000-000000000007",
+      "name": "Return Validation Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1460,
+        460
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={ \"success\": false, \"error\": {{ JSON.stringify($json.error_message) }} }",
+        "options": {
+          "responseCode": "={{ $json.status_code || 400 }}"
+        }
+      }
+    },
+    {
+      "id": "d4000000-0008-4000-8000-000000000008",
+      "name": "Delete Stale Chunks",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1460,
+        220
+      ],
+      "alwaysOutputData": true,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH deleted AS (\n  DELETE FROM public.knowledge_base\n  WHERE metadata->>'organization_id' = $1\n    AND metadata->>'document_id' = $2\n  RETURNING id\n)\nSELECT COUNT(*)::int AS deleted_chunks FROM deleted;",
+        "options": {
+          "queryReplacement": "={{ [\n  $('Validate Ingestion Payload').item.json.organization_id,\n  $('Validate Ingestion Payload').item.json.document_id\n] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "kIqnimgU6oN5qAnX",
+          "name": "Postgres (Read/Write)"
+        }
+      }
+    },
+    {
+      "id": "d4000000-0009-4000-8000-000000000009",
+      "name": "Is Upsert Action?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1720,
+        220
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-wf4-upsert",
+              "leftValue": "={{ $('Validate Ingestion Payload').item.json.action }}",
+              "rightValue": "upsert",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "d4000000-0010-4000-8000-000000000010",
+      "name": "Return Delete Success",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2000,
+        400
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"success\": true,\n  \"action\": \"delete\",\n  \"document_id\": \"{{ $('Validate Ingestion Payload').item.json.document_id }}\",\n  \"deleted_chunks\": {{ $json.deleted_chunks || 0 }}\n}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "d4000000-0011-4000-8000-000000000011",
+      "name": "Insert Knowledge Vectors",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreSupabase",
+      "typeVersion": 1,
+      "position": [
+        2000,
+        160
+      ],
+      "parameters": {
+        "mode": "insert",
+        "tableName": {
+          "__rl": true,
+          "value": "knowledge_base",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "cCbMjjOeofIJEws0",
+          "name": "Supabase API credential"
+        }
+      }
+    },
+    {
+      "id": "d4000000-0012-4000-8000-000000000012",
+      "name": "OpenAI Embeddings (3-small)",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1.1,
+      "position": [
+        1940,
+        420
+      ],
+      "parameters": {
+        "model": "={{ 'nvidia/nemotron-3.5-embed-1b:free' }}",
+        "options": {
+          "dimensions": 1536
+        }
+      },
+      "credentials": {
+        "openAiApi": {
+          "id": "bKryMzcAW2bUNjy2",
+          "name": "OpenAi account"
+        }
+      }
+    },
+    {
+      "id": "d4000000-0013-4000-8000-000000000013",
+      "name": "KB Document Loader",
+      "type": "@n8n/n8n-nodes-langchain.documentDefaultDataLoader",
+      "typeVersion": 1,
+      "position": [
+        2140,
+        420
+      ],
+      "parameters": {
+        "dataType": "json",
+        "jsonMode": "expressionData",
+        "jsonData": "={{ 'Title: ' + $('Validate Ingestion Payload').item.json.title + '\\nCategory: ' + $('Validate Ingestion Payload').item.json.category + '\\n\\n' + $('Validate Ingestion Payload').item.json.content }}",
+        "options": {
+          "metadata": {
+            "metadataValues": [
+              {
+                "name": "organization_id",
+                "value": "={{ $('Validate Ingestion Payload').item.json.organization_id }}"
+              },
+              {
+                "name": "document_id",
+                "value": "={{ $('Validate Ingestion Payload').item.json.document_id }}"
+              },
+              {
+                "name": "title",
+                "value": "={{ $('Validate Ingestion Payload').item.json.title }}"
+              },
+              {
+                "name": "category",
+                "value": "={{ $('Validate Ingestion Payload').item.json.category }}"
+              },
+              {
+                "name": "updated_at",
+                "value": "={{ $('Validate Ingestion Payload').item.json.updated_at }}"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "d4000000-0014-4000-8000-000000000014",
+      "name": "Recursive Chunk Splitter",
+      "type": "@n8n/n8n-nodes-langchain.textSplitterRecursiveCharacterTextSplitter",
+      "typeVersion": 1,
+      "position": [
+        2200,
+        620
+      ],
+      "parameters": {
+        "chunkSize": 800,
+        "chunkOverlap": 150,
+        "options": {}
+      }
+    },
+    {
+      "id": "d4000000-0015-4000-8000-000000000015",
+      "name": "Summarize Indexing Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2340,
+        160
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const items = $input.all();\nconst payload = $('Validate Ingestion Payload').first().json;\nconst cleanup = $('Delete Stale Chunks').first().json;\nreturn [{\n  json: {\n    success: true,\n    action: 'upsert',\n    organization_id: payload.organization_id,\n    document_id: payload.document_id,\n    title: payload.title,\n    deleted_old_chunks: cleanup.deleted_chunks || 0,\n    chunks_indexed: items.length\n  }\n}];"
+      }
+    },
+    {
+      "id": "d4000000-0016-4000-8000-000000000016",
+      "name": "Return Upsert Success",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2600,
+        160
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    }
+  ],
+  "connections": {
+    "KB Ingest Webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify Internal API Secret",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Internal API Secret": {
+      "main": [
+        [
+          {
+            "node": "Verify Tenant Exists",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject Unauthorized",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Tenant Exists": {
+      "main": [
+        [
+          {
+            "node": "Validate Ingestion Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Ingestion Payload": {
+      "main": [
+        [
+          {
+            "node": "Is Payload Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Payload Valid?": {
+      "main": [
+        [
+          {
+            "node": "Delete Stale Chunks",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Validation Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Delete Stale Chunks": {
+      "main": [
+        [
+          {
+            "node": "Is Upsert Action?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Upsert Action?": {
+      "main": [
+        [
+          {
+            "node": "Insert Knowledge Vectors",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Delete Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Embeddings (3-small)": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Insert Knowledge Vectors",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "KB Document Loader": {
+      "ai_document": [
+        [
+          {
+            "node": "Insert Knowledge Vectors",
+            "type": "ai_document",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recursive Chunk Splitter": {
+      "ai_textSplitter": [
+        [
+          {
+            "node": "KB Document Loader",
+            "type": "ai_textSplitter",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert Knowledge Vectors": {
+      "main": [
+        [
+          {
+            "node": "Summarize Indexing Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Summarize Indexing Result": {
+      "main": [
+        [
+          {
+            "node": "Return Upsert Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": true
+  },
+  "tags": [],
+  "meta": null
+}

@@ -369,7 +369,7 @@
         }
     },
     "campus": {
-        "heroTitle": "MicroMind Campus",
+        "heroTitle": "LeadFlow Akademie",
         "heroSubtitle": "Lernen Sie, mit KI zu bauen — ob Sie als Student Agenten entdecken, als Entwickler aufsteigen oder als Gründer Ihr nächstes Projekt starten.",
         "sectionTitle": "Was Sie vom Campus erhalten",
         "sectionSubtitle": "Drei fokussierte Tracks, die Sie vom Lernen zum Bauen echter Produkte führen.",
@@ -399,7 +399,7 @@
                 "bullet1": "Erstellen Sie produktionsreife Apps in beispiellosem Tempo",
                 "bullet2": "Meistern Sie KI-unterstützte Entwicklungsworkflows",
                 "bullet3": "Full-Stack-Kompetenz: React, Node.js, PostgreSQL",
-                "bullet4": "Stellen Sie echte SAAS-Produkte mit dem MicroMind-Template bereit"
+                "bullet4": "Stellen Sie echte SAAS-Produkte mit LeadFlow AI bereit"
             },
             "founder": {
                 "title": "Gründer Fast Track",
@@ -414,7 +414,7 @@
     },
     "docs": {
         "heroTitle": "Dokumentation",
-        "heroSubtitle": "Alles, was Sie brauchen, um das MicroMind Base SAAS Template bereitzustellen, zu erweitern und zu beherrschen.",
+        "heroSubtitle": "Alles, was Sie brauchen, um LeadFlow AI bereitzustellen, zu erweitern und zu beherrschen.",
         "searchPlaceholder": "Dokumentation durchsuchen...",
         "backToHub": "Alle Dokumente",
         "breadcrumbHub": "Doku",
@@ -436,7 +436,7 @@
             "backendSdk": "Backend SDK",
             "backendSdkDesc": "Server-SDK mit 9 Diensten, Middleware, Controllern und Datenbank-Hilfsprogrammen.",
             "aiIntegration": "KI-Integration",
-            "aiIntegrationDesc": "MicroMind Core KI-Agenten, Co-Pilot-Einrichtung und Orchestrierungsmuster.",
+            "aiIntegrationDesc": "LeadFlow AI Engine Workflows (WF1-WF5), Co-Pilot-Einrichtung und Orchestrierungsmuster.",
             "saasFeatures": "SAAS-Funktionen",
             "saasFeaturesDesc": "Multi-Tenancy, Abonnements, Kontingente, Teamverwaltung und Abrechnung.",
             "deployment": "Bereitstellung",

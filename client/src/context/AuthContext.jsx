@@ -1,9 +1,11 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import authService from '../services/authService';
+import { DEFAULT_ORGANIZATION_ID } from '../utils/organization';
 
 const DEFAULT_USER = {
     email: 'admin@abcfashion.com',
     name: 'Demo Admin',
+    organizationId: DEFAULT_ORGANIZATION_ID,
 };
 
 const AuthContext = createContext({

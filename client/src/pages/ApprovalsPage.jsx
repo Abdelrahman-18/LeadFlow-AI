@@ -1,8 +1,12 @@
-import { useState, useEffect } from 'react';
-import { useTranslation } from 'react-i18next';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '../supabaseClient';
+import { useAuth } from '../context/AuthContext';
 import leadflowService from '../services/leadflowService';
-import { CheckSquare, Search, Loader2, CheckCircle, XCircle, Clock, AlertTriangle, User, MessageSquare, ChevronDown, RefreshCw } from 'lucide-react';
+import { getActiveOrganizationId } from '../utils/organization';
+import {
+    CheckSquare, Loader2, CheckCircle, XCircle, Clock,
+    AlertTriangle, MessageSquare, RefreshCw, Send, Edit3, AlertCircle, X
+} from 'lucide-react';
 
 const STATUS_STYLES = {
     PENDING: { bg: 'rgba(251,191,36,0.12)', text: '#FBBF24', icon: Clock, label: 'Pending' },
@@ -18,22 +22,94 @@ const RISK_STYLES = {
 };
 
 function ApprovalsPage() {
-    const { t } = useTranslation();
+    const { user } = useAuth();
+    const orgId = getActiveOrganizationId(user);
+
     const [approvals, setApprovals] = useState([]);
+    const [pendingDrafts, setPendingDrafts] = useState([]);
+    const [draftTexts, setDraftTexts] = useState({});
+    const [editingDraftId, setEditingDraftId] = useState(null);
+    const [approvingDraftId, setApprovingDraftId] = useState(null);
+
     const [loading, setLoading] = useState(true);
     const [statusFilter, setStatusFilter] = useState('ALL');
     const [processing, setProcessing] = useState(null);
     const [reasonModal, setReasonModal] = useState(null);
     const [rejectReason, setRejectReason] = useState('');
+    const [errorBanner, setErrorBanner] = useState(null);
 
-    const fetchApprovals = async () => {
+    const orgConvIdsRef = useRef(new Set());
+
+    const fetchPendingDrafts = useCallback(async () => {
         try {
-            setLoading(true);
+            const { data: orgConvs, error: convErr } = await supabase
+                .from('conversations')
+                .select('id, channel, customerId')
+                .eq('organizationId', orgId);
 
-            // 1. Fetch approvals from Supabase
+            if (convErr) throw convErr;
+
+            const convList = orgConvs || [];
+            orgConvIdsRef.current = new Set(convList.map((c) => c.id));
+
+            if (convList.length === 0) {
+                setPendingDrafts([]);
+                return;
+            }
+
+            const convIds = convList.map((c) => c.id);
+            const customerIds = [...new Set(convList.map((c) => c.customerId).filter(Boolean))];
+
+            const [draftsRes, custRes] = await Promise.all([
+                supabase
+                    .from('messages')
+                    .select('*')
+                    .in('conversationId', convIds)
+                    .eq('status', 'PENDING_APPROVAL')
+                    .order('createdAt', { ascending: false }),
+                customerIds.length > 0
+                    ? supabase.from('customers').select('id, name').in('id', customerIds)
+                    : { data: [] },
+            ]);
+
+            if (draftsRes.error) throw draftsRes.error;
+
+            const custMap = (custRes.data || []).reduce((acc, c) => ({ ...acc, [c.id]: c }), {});
+            const convMap = convList.reduce((acc, c) => ({ ...acc, [c.id]: c }), {});
+
+            const drafts = (draftsRes.data || []).map((msg) => {
+                const conv = convMap[msg.conversationId] || {};
+                const customer = custMap[conv.customerId] || { name: 'Customer' };
+                return {
+                    ...msg,
+                    channel: conv.channel || 'TELEGRAM',
+                    customerName: customer.name || 'Customer',
+                };
+            });
+
+            setPendingDrafts(drafts);
+            setDraftTexts((prev) => {
+                const next = { ...prev };
+                drafts.forEach((d) => {
+                    if (next[d.id] === undefined) {
+                        next[d.id] = d.content || '';
+                    }
+                });
+                return next;
+            });
+        } catch (err) {
+            console.error('Error fetching pending draft messages:', err);
+        }
+    }, [orgId]);
+
+    const fetchApprovals = useCallback(async ({ silent = false } = {}) => {
+        try {
+            if (!silent) setLoading(true);
+
             let query = supabase
                 .from('approvals')
                 .select('*')
+                .eq('organizationId', orgId)
                 .order('createdAt', { ascending: false });
 
             if (statusFilter !== 'ALL') {
@@ -43,8 +119,7 @@ function ApprovalsPage() {
             const { data: appData, error: appError } = await query;
             if (appError) throw appError;
 
-            // 2. Fetch associated ai_actions, conversations, and customers
-            const actionIds = (appData || []).map(a => a.aiActionId).filter(Boolean);
+            const actionIds = (appData || []).map((a) => a.aiActionId).filter(Boolean);
             let actionMap = {};
             let convMap = {};
             let customerMap = {};
@@ -54,12 +129,12 @@ function ApprovalsPage() {
                 const { data: actionsData } = await supabase.from('ai_actions').select('*').in('id', actionIds);
                 if (actionsData) {
                     actionMap = actionsData.reduce((acc, a) => ({ ...acc, [a.id]: a }), {});
-                    const convIds = [...new Set(actionsData.map(a => a.conversationId).filter(Boolean))];
+                    const convIds = [...new Set(actionsData.map((a) => a.conversationId).filter(Boolean))];
                     if (convIds.length > 0) {
                         const { data: convData } = await supabase.from('conversations').select('*').in('id', convIds);
                         if (convData) {
                             convMap = convData.reduce((acc, c) => ({ ...acc, [c.id]: c }), {});
-                            const customerIds = [...new Set(convData.map(c => c.customerId).filter(Boolean))];
+                            const customerIds = [...new Set(convData.map((c) => c.customerId).filter(Boolean))];
                             if (customerIds.length > 0) {
                                 const { data: custData } = await supabase.from('customers').select('*').in('id', customerIds);
                                 if (custData) {
@@ -71,8 +146,7 @@ function ApprovalsPage() {
                 }
             }
 
-            // 3. Fetch approver users
-            const approverIds = [...new Set((appData || []).map(a => a.approvedBy).filter(Boolean))];
+            const approverIds = [...new Set((appData || []).map((a) => a.approvedBy).filter(Boolean))];
             if (approverIds.length > 0) {
                 const { data: userData } = await supabase.from('users').select('id, displayName').in('id', approverIds);
                 if (userData) {
@@ -80,7 +154,7 @@ function ApprovalsPage() {
                 }
             }
 
-            const combined = (appData || []).map(app => {
+            const combined = (appData || []).map((app) => {
                 const aiAction = actionMap[app.aiActionId] || null;
                 const conv = aiAction ? convMap[aiAction.conversationId] : null;
                 const customer = conv ? customerMap[conv.customerId] : null;
@@ -89,23 +163,32 @@ function ApprovalsPage() {
                 return {
                     ...app,
                     approver,
-                    aiAction: aiAction ? {
-                        ...aiAction,
-                        description: app.reason || (typeof aiAction.output === 'string' ? aiAction.output : (aiAction.output?.reason || aiAction.actionType)),
-                        conversation: conv ? {
-                            ...conv,
-                            customer: customer || { name: 'Customer' }
-                        } : null
-                    } : {
-                        actionType: 'Manager Approval',
-                        description: app.reason || 'AI action awaiting review',
-                        riskLevel: 'MEDIUM',
-                        conversation: null
-                    }
+                    aiAction: aiAction
+                        ? {
+                            ...aiAction,
+                            description:
+                                app.reason ||
+                                (typeof aiAction.output === 'string'
+                                    ? aiAction.output
+                                    : aiAction.output?.reason || aiAction.actionType),
+                            conversation: conv
+                                ? {
+                                    ...conv,
+                                    customer: customer || { name: 'Customer' },
+                                }
+                                : null,
+                        }
+                        : {
+                            actionType: 'Manager Approval',
+                            description: app.reason || 'AI action awaiting review',
+                            riskLevel: 'MEDIUM',
+                            conversation: null,
+                        },
                 };
             });
 
             setApprovals(combined);
+            await fetchPendingDrafts();
         } catch (error) {
             console.error('Error fetching approvals from Supabase:', error);
             try {
@@ -113,51 +196,125 @@ function ApprovalsPage() {
                 if (statusFilter !== 'ALL') params.status = statusFilter;
                 const data = await leadflowService.getApprovals(params);
                 setApprovals(data.items || []);
+                await fetchPendingDrafts();
             } catch (err) {
                 console.error('Service fallback error:', err);
+                setErrorBanner(err?.response?.data?.error || err?.message || 'Failed to load approvals.');
             }
         } finally {
-            setLoading(false);
+            if (!silent) setLoading(false);
         }
-    };
+    }, [orgId, statusFilter, fetchPendingDrafts]);
 
     useEffect(() => {
         fetchApprovals();
-    }, [statusFilter]);
+    }, [fetchApprovals]);
+
+    // Realtime subscription for ai_actions, approvals, and PENDING_APPROVAL draft messages
+    useEffect(() => {
+        if (!orgId) return;
+
+        const channel = supabase
+            .channel(`approvals-live-${orgId}`)
+            .on(
+                'postgres_changes',
+                {
+                    event: '*',
+                    schema: 'public',
+                    table: 'ai_actions',
+                    filter: `organizationId=eq.${orgId}`,
+                },
+                () => {
+                    fetchApprovals({ silent: true });
+                }
+            )
+            .on(
+                'postgres_changes',
+                {
+                    event: '*',
+                    schema: 'public',
+                    table: 'approvals',
+                    filter: `organizationId=eq.${orgId}`,
+                },
+                () => {
+                    fetchApprovals({ silent: true });
+                }
+            )
+            .on(
+                'postgres_changes',
+                {
+                    event: '*',
+                    schema: 'public',
+                    table: 'messages',
+                    filter: 'status=eq.PENDING_APPROVAL',
+                },
+                () => {
+                    fetchPendingDrafts();
+                }
+            )
+            .on(
+                'postgres_changes',
+                {
+                    event: 'UPDATE',
+                    schema: 'public',
+                    table: 'messages',
+                },
+                (payload) => {
+                    const convId = payload.new?.conversationId || payload.old?.conversationId;
+                    if (!convId || orgConvIdsRef.current.has(convId)) {
+                        fetchPendingDrafts();
+                    }
+                }
+            )
+            .subscribe();
+
+        return () => {
+            supabase.removeChannel(channel);
+        };
+    }, [orgId, fetchApprovals, fetchPendingDrafts]);
+
+    const handleApproveDraft = async (draft) => {
+        if (!draft || approvingDraftId) return;
+        setApprovingDraftId(draft.id);
+        setErrorBanner(null);
+
+        try {
+            const editedContent = draftTexts[draft.id];
+            const hasEdited = editedContent !== undefined && editedContent.trim() !== (draft.content || '').trim();
+            const isFollowup = Boolean(draft.metadata?.is_followup || draft.metadata?.isFollowup);
+
+            await leadflowService.approveDraftMessage(draft.id, {
+                ...(hasEdited ? { content: editedContent.trim() } : {}),
+                is_followup: isFollowup,
+            });
+
+            setEditingDraftId(null);
+            await fetchPendingDrafts();
+        } catch (error) {
+            console.error('Error approving outbound draft:', error);
+            setErrorBanner(
+                error?.response?.data?.error || error?.message || 'Failed to send approved draft via WF3.'
+            );
+        } finally {
+            setApprovingDraftId(null);
+        }
+    };
 
     const handleApprove = async (id) => {
         setProcessing(id);
+        setErrorBanner(null);
         try {
-            const now = new Date().toISOString();
-            const { error } = await supabase
-                .from('approvals')
-                .update({
-                    status: 'APPROVED',
-                    resolvedAt: now
-                })
-                .eq('id', id);
-
-            if (error) throw error;
-
-            const item = approvals.find(a => a.id === id);
-            if (item?.aiActionId) {
-                await supabase
-                    .from('ai_actions')
-                    .update({ status: 'APPROVED', executedAt: now })
-                    .eq('id', item.aiActionId);
-            }
-
-            fetchApprovals();
+            await leadflowService.processApproval(id, 'APPROVED');
+            await fetchApprovals({ silent: true });
         } catch (error) {
             console.error('Error approving:', error);
-            await leadflowService.processApproval(id, 'APPROVED');
-            fetchApprovals();
+            setErrorBanner(error?.response?.data?.error || error?.message || 'Failed to approve action.');
         } finally {
             setProcessing(null);
         }
     };
 
-    const handleReject = async (id) => {
+    const handleReject = (id) => {
         setRejectReason('');
         setReasonModal(id);
     };
@@ -166,40 +323,22 @@ function ApprovalsPage() {
         const id = reasonModal;
         setProcessing(id);
         setReasonModal(null);
+        setErrorBanner(null);
         try {
-            const now = new Date().toISOString();
-            const { error } = await supabase
-                .from('approvals')
-                .update({
-                    status: 'REJECTED',
-                    reason: rejectReason || 'Rejected by manager',
-                    resolvedAt: now
-                })
-                .eq('id', id);
-
-            if (error) throw error;
-
-            const item = approvals.find(a => a.id === id);
-            if (item?.aiActionId) {
-                await supabase
-                    .from('ai_actions')
-                    .update({ status: 'REJECTED' })
-                    .eq('id', item.aiActionId);
-            }
-
-            fetchApprovals();
+            await leadflowService.processApproval(id, 'REJECTED', rejectReason || 'Rejected by manager');
+            await fetchApprovals({ silent: true });
         } catch (error) {
             console.error('Error rejecting:', error);
-            await leadflowService.processApproval(id, 'REJECTED', rejectReason || 'No reason provided');
-            fetchApprovals();
+            setErrorBanner(error?.response?.data?.error || error?.message || 'Failed to reject action.');
         } finally {
             setProcessing(null);
         }
     };
 
     const getTimeAgo = (dateStr) => {
+        if (!dateStr) return '';
         const diff = Date.now() - new Date(dateStr).getTime();
-        const mins = Math.floor(diff / 60000);
+        const mins = Math.max(1, Math.floor(diff / 60000));
         if (mins < 60) return `${mins}m ago`;
         const hrs = Math.floor(mins / 60);
         if (hrs < 24) return `${hrs}h ago`;
@@ -207,7 +346,7 @@ function ApprovalsPage() {
         return `${days}d ago`;
     };
 
-    const pendingCount = approvals.filter(a => a.status === 'PENDING').length;
+    const pendingCount = approvals.filter((a) => a.status === 'PENDING').length + pendingDrafts.length;
     const filters = ['ALL', 'PENDING', 'APPROVED', 'REJECTED'];
 
     return (
@@ -236,7 +375,7 @@ function ApprovalsPage() {
                         )}
                     </div>
                     <p style={{ margin: '6px 0 0 0', fontSize: '13px', color: 'var(--text-muted, #888)' }}>
-                        Review and manage AI-generated actions requiring approval
+                        Review high-risk AI actions and pending outbound drafts synced live via Supabase Realtime
                     </p>
                 </div>
                 <button
@@ -251,9 +390,146 @@ function ApprovalsPage() {
                 </button>
             </div>
 
+            {errorBanner && (
+                <div style={{
+                    marginBottom: '18px',
+                    padding: '12px 16px',
+                    borderRadius: '10px',
+                    background: 'rgba(239, 68, 68, 0.12)',
+                    border: '1px solid rgba(239, 68, 68, 0.35)',
+                    color: '#FCA5A5',
+                    fontSize: '13px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                }}>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <AlertCircle size={15} /> {errorBanner}
+                    </span>
+                    <button
+                        type="button"
+                        onClick={() => setErrorBanner(null)}
+                        style={{ background: 'transparent', border: 'none', color: '#FCA5A5', cursor: 'pointer' }}
+                    >
+                        <X size={15} />
+                    </button>
+                </div>
+            )}
+
+            {/* Pending Outbound Drafts (WF2 / WF3 Queue) */}
+            {pendingDrafts.length > 0 && (
+                <div style={{ marginBottom: '28px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
+                        <Send size={15} style={{ color: '#FBBF24' }} />
+                        <h2 style={{ margin: 0, fontSize: '15px', fontWeight: 700, color: 'var(--text-primary, #F5F6FA)' }}>
+                            Pending Outbound Drafts ({pendingDrafts.length})
+                        </h2>
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                        {pendingDrafts.map((draft) => {
+                            const isEditing = editingDraftId === draft.id;
+                            const isSending = approvingDraftId === draft.id;
+                            const currentText = draftTexts[draft.id] ?? draft.content ?? '';
+
+                            return (
+                                <div
+                                    key={draft.id}
+                                    style={{
+                                        padding: '18px 20px',
+                                        borderRadius: '12px',
+                                        background: 'var(--bg-surface, #1E2025)',
+                                        border: '1px solid rgba(251, 191, 36, 0.3)',
+                                    }}
+                                >
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                            <span style={{
+                                                padding: '3px 9px', borderRadius: '8px', fontSize: '11px', fontWeight: 600,
+                                                background: 'rgba(251, 191, 36, 0.14)', color: '#FBBF24'
+                                            }}>
+                                                Outbound Draft
+                                            </span>
+                                            <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary, #F5F6FA)' }}>
+                                                {draft.customerName}
+                                            </span>
+                                            <span style={{
+                                                fontSize: '10px', padding: '2px 7px', borderRadius: '6px',
+                                                background: 'rgba(128, 91, 231, 0.14)', color: '#9B7DF0', fontWeight: 600
+                                            }}>
+                                                {draft.channel}
+                                            </span>
+                                        </div>
+                                        <span style={{ fontSize: '11px', color: 'var(--text-muted, #888)' }}>
+                                            {getTimeAgo(draft.createdAt)}
+                                        </span>
+                                    </div>
+
+                                    {isEditing ? (
+                                        <textarea
+                                            value={currentText}
+                                            onChange={(e) => setDraftTexts((prev) => ({ ...prev, [draft.id]: e.target.value }))}
+                                            rows={3}
+                                            style={{
+                                                width: '100%', padding: '10px 12px', borderRadius: '8px',
+                                                border: '1px solid rgba(251, 191, 36, 0.45)',
+                                                background: 'var(--bg-page, #111214)', color: 'var(--text-primary, #F5F6FA)',
+                                                fontSize: '13px', fontFamily: 'inherit', boxSizing: 'border-box', marginBottom: '10px'
+                                            }}
+                                        />
+                                    ) : (
+                                        <div style={{
+                                            padding: '10px 12px', borderRadius: '8px',
+                                            background: 'rgba(255,255,255,0.03)',
+                                            color: 'var(--text-primary, #F5F6FA)',
+                                            fontSize: '13px', lineHeight: 1.5, marginBottom: '12px',
+                                            whiteSpace: 'pre-wrap'
+                                        }}>
+                                            {currentText}
+                                        </div>
+                                    )}
+
+                                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                                        <button
+                                            type="button"
+                                            onClick={() => setEditingDraftId(isEditing ? null : draft.id)}
+                                            disabled={isSending}
+                                            style={{
+                                                padding: '7px 14px', borderRadius: '8px',
+                                                border: '1px solid var(--border-subtle, #333)',
+                                                background: 'transparent', color: 'var(--text-primary, #F5F6FA)',
+                                                fontSize: '12px', fontWeight: 600, cursor: 'pointer',
+                                                display: 'inline-flex', alignItems: 'center', gap: '6px'
+                                            }}
+                                        >
+                                            <Edit3 size={13} />
+                                            {isEditing ? 'Done Editing' : 'Edit Draft'}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleApproveDraft(draft)}
+                                            disabled={isSending || !currentText.trim()}
+                                            style={{
+                                                padding: '7px 18px', borderRadius: '8px', border: 'none',
+                                                background: isSending ? 'rgba(52,211,153,0.3)' : 'linear-gradient(135deg, #10B981, #34D399)',
+                                                color: '#fff', fontSize: '12px', fontWeight: 600,
+                                                cursor: isSending ? 'not-allowed' : 'pointer',
+                                                display: 'inline-flex', alignItems: 'center', gap: '6px'
+                                            }}
+                                        >
+                                            {isSending ? <Loader2 className="spin" size={14} /> : <CheckCircle size={14} />}
+                                            Approve & Send via {draft.channel}
+                                        </button>
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+            )}
+
             {/* Status Filters */}
             <div style={{ display: 'flex', gap: '6px', marginBottom: '20px' }}>
-                {filters.map(status => (
+                {filters.map((status) => (
                     <button
                         key={status}
                         onClick={() => setStatusFilter(status)}
@@ -278,18 +554,18 @@ function ApprovalsPage() {
                     <Loader2 className="spin" size={28} style={{ color: '#805BE7' }} />
                 </div>
             ) : approvals.length === 0 ? (
-                <div style={{ textAlign: 'center', padding: '80px 20px', color: 'var(--text-muted, #555)' }}>
+                <div style={{ textAlign: 'center', padding: '60px 20px', color: 'var(--text-muted, #555)' }}>
                     <CheckSquare size={56} style={{ marginBottom: '16px', opacity: 0.2 }} />
                     <div style={{ fontSize: '16px', fontWeight: 600, color: 'var(--text-primary, #F5F6FA)', marginBottom: '6px' }}>
-                        {statusFilter === 'PENDING' ? 'No pending approvals' : 'No approvals found'}
+                        {statusFilter === 'PENDING' ? 'No pending approval actions' : 'No approvals found'}
                     </div>
                     <div style={{ fontSize: '13px' }}>
-                        {statusFilter === 'PENDING' ? 'All caught up! AI actions that need review will appear here.' : 'Try a different filter.'}
+                        {statusFilter === 'PENDING' ? 'All caught up! High-risk AI actions needing review will appear here.' : 'Try a different filter.'}
                     </div>
                 </div>
             ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                    {approvals.map(approval => {
+                    {approvals.map((approval) => {
                         const StatusIcon = STATUS_STYLES[approval.status]?.icon || Clock;
                         return (
                             <div key={approval.id} style={{
@@ -302,7 +578,6 @@ function ApprovalsPage() {
                             }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                                     <div style={{ flex: 1 }}>
-                                        {/* Status badge + time */}
                                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}>
                                             <span style={{
                                                 display: 'flex', alignItems: 'center', gap: '4px',
@@ -330,7 +605,6 @@ function ApprovalsPage() {
                                             </span>
                                         </div>
 
-                                        {/* Action type + details */}
                                         <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-primary, #F5F6FA)', marginBottom: '4px' }}>
                                             {approval.aiAction?.actionType || 'AI Action'}
                                         </div>
@@ -339,7 +613,6 @@ function ApprovalsPage() {
                                             {approval.aiAction?.description || approval.aiAction?.actionType || 'AI-generated action requiring approval'}
                                         </div>
 
-                                        {/* Customer & conversation context */}
                                         {approval.aiAction?.conversation && (
                                             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--text-muted, #888)' }}>
                                                 <MessageSquare size={12} />
@@ -347,7 +620,6 @@ function ApprovalsPage() {
                                             </div>
                                         )}
 
-                                        {/* Resolved info */}
                                         {approval.status !== 'PENDING' && (
                                             <div style={{ display: 'flex', alignItems: 'center', gap: '16px', marginTop: '8px', fontSize: '12px', color: 'var(--text-muted, #888)' }}>
                                                 {approval.approver && (
@@ -363,7 +635,6 @@ function ApprovalsPage() {
                                         )}
                                     </div>
 
-                                    {/* Action buttons */}
                                     {approval.status === 'PENDING' && (
                                         <div style={{ display: 'flex', gap: '8px', marginLeft: '20px' }}>
                                             <button

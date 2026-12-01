@@ -15,13 +15,20 @@ datasource db {
 // ============================================================================
 
 model Organization {
-  id              String    @id @default(uuid())
-  name            String
-  slug            String    @unique
-  logo            String?
-  settings        Json?
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
+  id                 String    @id @default(dbgenerated("(gen_random_uuid()::text)"))
+  name               String
+  slug               String    @unique
+  logo               String?
+  settings           Json?
+  systemPrompt       String?
+  autonomyMode       String    @default("approval")
+  telegramBotToken   String?
+  messengerPageId    String?   @unique
+  messengerPageToken String?
+  followupDelayHours Int       @default(24)
+  maxFollowups       Int       @default(3)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @default(now()) @updatedAt
 
   // Relations
   members         OrganizationMember[]
@@ -258,7 +265,7 @@ model ChatHistory {
 // ============================================================================
 
 model Customer {
-  id              String   @id @default(uuid())
+  id              String   @id @default(dbgenerated("(gen_random_uuid()::text)"))
   organizationId  String
   externalId      String?  // ID from Messenger/WhatsApp/etc.
   channel         Channel  @default(MESSENGER)
@@ -268,9 +275,9 @@ model Customer {
   avatarUrl       String?
   metadata        Json?   // Raw channel profile data
   firstSeenAt     DateTime @default(now())
-  lastSeenAt      DateTime @updatedAt
+  lastSeenAt      DateTime @default(now()) @updatedAt
   createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  updatedAt       DateTime @default(now()) @updatedAt
 
   // Relations
   organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -278,6 +285,7 @@ model Customer {
   leads           Lead[]
   orders          Order[]
 
+  @@unique([organizationId, channel, externalId])
   @@index([organizationId])
   @@index([channel])
   @@index([externalId])
@@ -290,17 +298,20 @@ model Customer {
 // ============================================================================
 
 model Conversation {
-  id              String       @id @default(uuid())
+  id              String       @id @default(dbgenerated("(gen_random_uuid()::text)"))
   organizationId  String
   customerId      String
   channel         Channel      @default(MESSENGER)
-  channelThreadId String?      // Messenger thread/conversation ID
+  channelThreadId String       // Messenger thread/conversation ID
   status          ConversationStatus @default(ACTIVE)
   assignedTo      String?      // User ID of assigned sales rep
+  aiPaused        Boolean      @default(false)
+  followupCount   Int          @default(0)
+  lastFollowupAt  DateTime?
   lastMessageAt   DateTime     @default(now())
   metadata        Json?
   createdAt       DateTime     @default(now())
-  updatedAt       DateTime     @updatedAt
+  updatedAt       DateTime     @default(now()) @updatedAt
 
   // Relations
   organization    Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -310,30 +321,36 @@ model Conversation {
   lead            Lead?
   aiActions       AIAction[]
 
+  @@unique([organizationId, channel, channelThreadId])
   @@index([organizationId])
   @@index([customerId])
   @@index([channel])
   @@index([status])
   @@index([assignedTo])
+  @@index([aiPaused, status, lastMessageAt])
   @@map("conversations")
 }
 
 model Message {
-  id              String       @id @default(uuid())
-  conversationId  String
-  sender          MessageSender
-  content         String      
-  contentType     String       @default("text")  // text, image, quick_reply
-  metadata        Json?        // Raw Messenger/webhook payload
-  aiAnalysis      Json?        // MicroMind analysis: intent, score, etc.
-  aiActionId      String?      // Link to AI action if one was taken
-  createdAt       DateTime     @default(now())
+  id                String        @id @default(dbgenerated("(gen_random_uuid()::text)"))
+  conversationId    String
+  sender            MessageSender
+  content           String
+  contentType       String        @default("text")  // text, image, quick_reply
+  status            MessageStatus @default(RECEIVED)
+  externalMessageId String?
+  metadata          Json?         // Raw Messenger/webhook payload
+  aiAnalysis        Json?         // MicroMind analysis: intent, score, etc.
+  aiActionId        String?       // Link to AI action if one was taken
+  createdAt         DateTime      @default(now())
 
   // Relations
-  conversation    Conversation  @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  aiAction        AIAction?     @relation(fields: [aiActionId], references: [id])
+  conversation      Conversation  @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  aiAction          AIAction?     @relation(fields: [aiActionId], references: [id])
 
   @@index([conversationId])
+  @@index([conversationId, status])
+  @@index([externalMessageId])
   @@index([createdAt])
   @@map("messages")
 }
@@ -343,13 +360,14 @@ model Message {
 // ============================================================================
 
 model Lead {
-  id              String        @id @default(uuid())
+  id              String        @id @default(dbgenerated("(gen_random_uuid()::text)"))
   organizationId  String
   customerId      String
   conversationId  String?        @unique
   leadScore       Int?           // 0-100
   intent          String?        // Product Inquiry, Support, Complaint, etc.
   buyingIntent    BuyingIntent?  // Low, Medium, High, VeryHigh
+  sentiment       String         @default("neutral")
   potentialRevenue Float?      // Estimated revenue amount (EGP)
   status          LeadStatus     @default(NEW)
   assignedTo      String?        // User ID of sales rep
@@ -357,7 +375,7 @@ model Lead {
   notes           String?       
   lastContactedAt DateTime?
   createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
+  updatedAt       DateTime       @default(now()) @updatedAt
 
   // Relations
   organization        Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -499,19 +517,22 @@ model KnowledgeItem {
 // ============================================================================
 
 model AIAction {
-  id              String        @id @default(uuid())
-  organizationId  String
-  conversationId  String?       // Which conversation triggered this
-  customerId      String?
-  actionType      String        // send_discount, escalate, auto_reply, etc.
-  input           Json?         // What the AI saw (customer message, context)
-  output          Json?         // What the AI recommended
-  riskLevel       RiskLevel     @default(LOW)
-  status          ActionStatus  @default(PENDING)
-  requiresApproval Boolean      @default(false)
-  executedAt      DateTime?
-  createdAt       DateTime      @default(now())
-  updatedAt       DateTime      @updatedAt
+  id               String        @id @default(dbgenerated("(gen_random_uuid()::text)"))
+  organizationId   String
+  conversationId   String?       // Which conversation triggered this
+  customerId       String?
+  actionType       String        // send_discount, escalate, auto_reply, etc.
+  title            String?
+  summary          String?
+  isRead           Boolean       @default(false)
+  input            Json?         // What the AI saw (customer message, context)
+  output           Json?         // What the AI recommended
+  riskLevel        RiskLevel     @default(LOW)
+  status           ActionStatus  @default(PENDING)
+  requiresApproval Boolean       @default(false)
+  executedAt       DateTime?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @default(now()) @updatedAt
 
   // Relations
   organization    Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -520,6 +541,7 @@ model AIAction {
   approval        Approval?
 
   @@index([organizationId])
+  @@index([organizationId, isRead, createdAt])
   @@index([status])
   @@index([riskLevel])
   @@index([conversationId])
@@ -617,6 +639,13 @@ enum MessageSender {
   SYSTEM
 }
 
+enum MessageStatus {
+  RECEIVED
+  PENDING_APPROVAL
+  SENT
+  FAILED
+}
+
 enum BuyingIntent {
   LOW
   MEDIUM
@@ -628,6 +657,7 @@ enum LeadStatus {
   NEW
   QUALIFYING
   QUALIFIED
+  NEGOTIATING
   CONVERTED
   LOST
 }

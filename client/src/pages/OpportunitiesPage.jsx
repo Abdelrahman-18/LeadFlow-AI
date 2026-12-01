@@ -1,8 +1,9 @@
-import { useState, useEffect } from 'react';
-import { useTranslation } from 'react-i18next';
+import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../supabaseClient';
+import { useAuth } from '../context/AuthContext';
 import leadflowService from '../services/leadflowService';
-import { TrendingUp, Search, Filter, DollarSign, Target, Users, Zap, Loader2, ChevronDown, BarChart3, RefreshCw } from 'lucide-react';
+import { getActiveOrganizationId } from '../utils/organization';
+import { TrendingUp, Search, Target, Loader2 } from 'lucide-react';
 
 const STAGE_COLORS = {
     OPEN: { bg: 'rgba(128, 91, 231,0.12)', text: '#9B7DF0', label: 'Open' },
@@ -12,21 +13,23 @@ const STAGE_COLORS = {
 };
 
 function OpportunitiesPage() {
-    const { t } = useTranslation();
+    const { user } = useAuth();
+    const orgId = getActiveOrganizationId(user);
+
     const [opportunities, setOpportunities] = useState([]);
     const [loading, setLoading] = useState(true);
     const [searchQuery, setSearchQuery] = useState('');
     const [stageFilter, setStageFilter] = useState('ALL');
     const [summary, setSummary] = useState({ totalPotentialRevenue: 0, openCount: 0 });
 
-    const fetchOpportunities = async () => {
+    const fetchOpportunities = useCallback(async ({ silent = false } = {}) => {
         try {
-            setLoading(true);
+            if (!silent) setLoading(true);
 
-            // 1. Fetch revenue_opportunities from Supabase
             let query = supabase
                 .from('revenue_opportunities')
                 .select('*')
+                .eq('organizationId', orgId)
                 .order('createdAt', { ascending: false });
 
             if (stageFilter !== 'ALL') {
@@ -36,16 +39,19 @@ function OpportunitiesPage() {
             const { data: oppData, error: oppError } = await query;
             if (oppError) throw oppError;
 
-            // 2. Fetch associated leads and customers
-            const leadIds = (oppData || []).map(o => o.leadId).filter(Boolean);
+            const leadIds = (oppData || []).map((o) => o.leadId).filter(Boolean);
             let leadMap = {};
             let customerMap = {};
 
             if (leadIds.length > 0) {
-                const { data: leadsData } = await supabase.from('leads').select('*').in('id', leadIds);
+                const { data: leadsData } = await supabase
+                    .from('leads')
+                    .select('*')
+                    .eq('organizationId', orgId)
+                    .in('id', leadIds);
                 if (leadsData) {
                     leadMap = leadsData.reduce((acc, l) => ({ ...acc, [l.id]: l }), {});
-                    const customerIds = [...new Set(leadsData.map(l => l.customerId).filter(Boolean))];
+                    const customerIds = [...new Set(leadsData.map((l) => l.customerId).filter(Boolean))];
                     if (customerIds.length > 0) {
                         const { data: custData } = await supabase.from('customers').select('*').in('id', customerIds);
                         if (custData) {
@@ -55,7 +61,7 @@ function OpportunitiesPage() {
                 }
             }
 
-            const combined = (oppData || []).map(opp => {
+            const combined = (oppData || []).map((opp) => {
                 const lead = leadMap[opp.leadId] || null;
                 const customer = lead ? customerMap[lead.customerId] : null;
                 return {
@@ -64,21 +70,23 @@ function OpportunitiesPage() {
                     winProbability: opp.leadScore || lead?.leadScore || 0,
                     lead: {
                         ...lead,
-                        customer: customer || { name: 'Customer' }
-                    }
+                        customer: customer || { name: 'Customer' },
+                    },
                 };
             });
 
-            // 3. Calculate pipeline summary across all opportunities
-            const { data: allOpps } = await supabase.from('revenue_opportunities').select('potentialRevenue, status');
+            const { data: allOpps } = await supabase
+                .from('revenue_opportunities')
+                .select('potentialRevenue, status')
+                .eq('organizationId', orgId);
+
             const totalRev = (allOpps || []).reduce((sum, o) => sum + (Number(o.potentialRevenue) || 0), 0);
-            const openCount = (allOpps || []).filter(o => ['OPEN', 'IN_PROGRESS'].includes((o.status || '').toUpperCase())).length;
+            const openCount = (allOpps || []).filter((o) => ['OPEN', 'IN_PROGRESS'].includes((o.status || '').toUpperCase())).length;
 
             setOpportunities(combined);
             setSummary({ totalPotentialRevenue: totalRev, openCount });
         } catch (error) {
             console.error('Error fetching opportunities from Supabase:', error);
-            // Fallback to service if needed
             try {
                 const params = { limit: 50 };
                 if (stageFilter !== 'ALL') params.status = stageFilter;
@@ -89,21 +97,53 @@ function OpportunitiesPage() {
                 console.error('Service fallback error:', err);
             }
         } finally {
-            setLoading(false);
+            if (!silent) setLoading(false);
         }
-    };
+    }, [orgId, stageFilter]);
 
     useEffect(() => {
         fetchOpportunities();
-    }, [stageFilter]);
+    }, [fetchOpportunities]);
 
-    const formatCurrency = (val) => {
-        return `EGP ${(val || 0).toLocaleString()}`;
-    };
+    // Realtime subscription for leads, opportunities, conversations, and AI actions
+    useEffect(() => {
+        if (!orgId) return;
 
-    const filtered = opportunities.filter(o =>
-        (o.lead?.customer?.name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (o.name || o.title || '').toLowerCase().includes(searchQuery.toLowerCase())
+        const channel = supabase
+            .channel(`opportunities-live-${orgId}`)
+            .on(
+                'postgres_changes',
+                { event: '*', schema: 'public', table: 'leads', filter: `organizationId=eq.${orgId}` },
+                () => fetchOpportunities({ silent: true })
+            )
+            .on(
+                'postgres_changes',
+                { event: '*', schema: 'public', table: 'revenue_opportunities', filter: `organizationId=eq.${orgId}` },
+                () => fetchOpportunities({ silent: true })
+            )
+            .on(
+                'postgres_changes',
+                { event: '*', schema: 'public', table: 'conversations', filter: `organizationId=eq.${orgId}` },
+                () => fetchOpportunities({ silent: true })
+            )
+            .on(
+                'postgres_changes',
+                { event: '*', schema: 'public', table: 'ai_actions', filter: `organizationId=eq.${orgId}` },
+                () => fetchOpportunities({ silent: true })
+            )
+            .subscribe();
+
+        return () => {
+            supabase.removeChannel(channel);
+        };
+    }, [orgId, fetchOpportunities]);
+
+    const formatCurrency = (val) => `EGP ${(val || 0).toLocaleString()}`;
+
+    const filtered = opportunities.filter(
+        (o) =>
+            (o.lead?.customer?.name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+            (o.name || o.title || '').toLowerCase().includes(searchQuery.toLowerCase())
     );
 
     const stages = ['ALL', 'OPEN', 'IN_PROGRESS', 'WON', 'LOST'];
@@ -126,7 +166,7 @@ function OpportunitiesPage() {
                         </h1>
                     </div>
                     <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-muted, #888)' }}>
-                        Track and manage your sales pipeline
+                        Track and manage your sales pipeline synced live via Supabase Realtime
                     </p>
                 </div>
             </div>
@@ -174,7 +214,7 @@ function OpportunitiesPage() {
 
             {/* Stage Filters */}
             <div style={{ display: 'flex', gap: '6px', marginBottom: '20px', flexWrap: 'wrap' }}>
-                {stages.map(stage => (
+                {stages.map((stage) => (
                     <button
                         key={stage}
                         onClick={() => setStageFilter(stage)}
@@ -226,7 +266,7 @@ function OpportunitiesPage() {
                         No opportunities found
                     </div>
                     <div style={{ fontSize: '13px' }}>
-                        {searchQuery ? 'Try a different search' : 'Generate leads to create opportunities'}
+                        {searchQuery ? 'Try a different search' : 'Qualified leads and opportunities will appear here live'}
                     </div>
                 </div>
             ) : (
@@ -247,10 +287,12 @@ function OpportunitiesPage() {
                             </tr>
                         </thead>
                         <tbody>
-                            {filtered.map(opp => (
-                                <tr key={opp.id} style={{ borderBottom: '1px solid var(--border-subtle, #222)', transition: 'background 0.15s' }}
-                                    onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.02)'}
-                                    onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
+                            {filtered.map((opp) => (
+                                <tr
+                                    key={opp.id}
+                                    style={{ borderBottom: '1px solid var(--border-subtle, #222)', transition: 'background 0.15s' }}
+                                    onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.02)'; }}
+                                    onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
                                 >
                                     <td style={{ padding: '16px 20px' }}>
                                         <div style={{ fontWeight: 600, color: 'var(--text-primary, #F5F6FA)' }}>
@@ -298,10 +340,10 @@ function OpportunitiesPage() {
                                             fontWeight: 600,
                                             background: (opp.winProbability || 0) >= 70
                                                 ? 'rgba(52,211,153,0.12)' : (opp.winProbability || 0) >= 40
-                                                ? 'rgba(251,191,36,0.12)' : 'rgba(239,68,68,0.12)',
+                                                    ? 'rgba(251,191,36,0.12)' : 'rgba(239,68,68,0.12)',
                                             color: (opp.winProbability || 0) >= 70
                                                 ? '#34D399' : (opp.winProbability || 0) >= 40
-                                                ? '#FBBF24' : '#EF4444'
+                                                    ? '#FBBF24' : '#EF4444'
                                         }}>
                                             {opp.winProbability || 0}%
                                         </span>

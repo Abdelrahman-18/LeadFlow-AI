@@ -1,73 +1,70 @@
 const express = require('express');
 const router = express.Router();
+const jwt = require('jsonwebtoken');
+const n8nService = require('../../services/n8nService');
 
 /**
- * AI Chat Routes - Proxies to MicroMind Core AI Backend
- * 
- * Configuration via environment variables:
- *   AI_API_URL - MicroMind Core API endpoint
- *   AI_API_KEY - Bearer token for authentication
- *   AI_CHATFLOW_ID - Default AI Agent ID
+ * AI Chat Routes — Routed through n8n WF5 (Owner AI Assistant)
  */
 
-const AI_API_URL = process.env.AI_API_URL || 'https://dev.aimicromind.com';
-const AI_API_KEY = process.env.AI_API_KEY;
-const DEFAULT_CHATFLOW_ID = process.env.AI_CHATFLOW_ID;
+function resolveOrganizationId(req) {
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+        try {
+            const decoded = jwt.verify(authHeader.substring(7), process.env.JWT_SECRET);
+            if (decoded?.organizationId) return decoded.organizationId;
+        } catch {
+            // Fall through to body/default fallback when token lacks org or is absent
+        }
+    }
+    return (
+        req.body?.organization_id ||
+        req.body?.organizationId ||
+        process.env.DEFAULT_ORGANIZATION_ID ||
+        '28f4d43b-ed80-4f98-bef0-1fe7ca20d10c'
+    );
+}
 
-// POST /api/v1/ai/chat/:chatflowId - Proxy chat to MicroMind AI
+// POST /api/v1/ai/chat/:chatflowId - Route chat through n8n WF5
 router.post('/chat/:chatflowId', async (req, res) => {
-    const { question, chatflowId: bodyChatflowId, chatId } = req.body;
-    const chatflowId = bodyChatflowId || req.params.chatflowId || DEFAULT_CHATFLOW_ID;
+    const query = String(req.body?.query ?? req.body?.question ?? '').trim();
+    if (!query) {
+        return res.status(400).json({ error: 'Question is required' });
+    }
 
-    // Use default chatflow if none provided or if placeholder path used
-    const targetChatflowId = (!chatflowId || chatflowId === 'micromind' || chatflowId === 'e2b' || chatflowId === 'null')
-        ? DEFAULT_CHATFLOW_ID
-        : chatflowId;
-
-    const targetUrl = `${AI_API_URL}/api/v1/prediction/${targetChatflowId}`;
-
-    console.log(`🤖 AI Proxy: ${targetUrl}`);
-    console.log(`   Question: ${question?.substring(0, 100)}...`);
+    const organizationId = resolveOrganizationId(req);
+    const sessionId = String(
+        req.body?.session_id || req.body?.sessionId || req.body?.chatId || 'ai-chat-default'
+    );
+    const focusConversationId =
+        req.body?.focus_conversation_id || req.body?.focusConversationId || undefined;
 
     try {
-        const payload = { question };
-        if (chatId) payload.chatId = chatId;
-
-        const response = await fetch(targetUrl, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${AI_API_KEY}`
-            },
-            body: JSON.stringify(payload)
+        const result = await n8nService.askOwnerAssistant({
+            organizationId,
+            sessionId,
+            query,
+            focusConversationId,
         });
 
-        if (!response.ok) {
-            const errorText = await response.text();
-            console.error(`❌ AI API error ${response.status}:`, errorText);
-            return res.status(response.status).json({
-                error: `AI service returned ${response.status}`,
-                message: errorText
-            });
-        }
-
-        const data = await response.json();
-        console.log(`✅ AI response received (${data.text?.length || 0} chars)`);
-        res.json(data);
+        res.json({
+            ...result,
+            text: result.reply,
+            source: 'n8n-wf5',
+        });
     } catch (error) {
-        console.error('❌ AI proxy error:', error.message);
-        res.status(502).json({
-            error: 'AI service unavailable',
-            message: 'Could not connect to MicroMind AI backend. Please try again later.'
+        console.error('❌ [AI Route -> WF5] error:', error.message);
+        res.status(error.statusCode || 502).json({
+            success: false,
+            error: error.message || 'AI assistant request failed',
+            details: error.details || null,
         });
     }
 });
 
-// GET /api/v1/ai/chatflows - List available chatflows
+// GET /api/v1/ai/chatflows - List available assistants
 router.get('/chatflows', (req, res) => {
-    res.json([
-        { id: DEFAULT_CHATFLOW_ID, name: 'Co-Pilot Assistant' }
-    ]);
+    res.json([{ id: 'owner-assistant', name: 'LeadFlow Owner AI Assistant (WF5)' }]);
 });
 
 // GET /api/v1/ai/sessions - List chat sessions

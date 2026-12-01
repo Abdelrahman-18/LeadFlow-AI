@@ -385,7 +385,7 @@ function CampusPage() {
                                     {track.useLogo ? (
                                         <img
                                             src="/assets/logo.png"
-                                            alt="AI MicroMind"
+                                            alt="LeadFlow AI"
                                             style={{ width: '28px', height: '28px', objectFit: 'contain' }}
                                         />
                                     ) : (
@@ -450,8 +450,8 @@ function CampusPage() {
                             </div>
                             <div>
                                 <div style={styles.contactLabel}>{t('campus.email')}</div>
-                                <a href="mailto:Campus@aimicromind.com" style={styles.contactLink}>
-                                    Campus@aimicromind.com
+                                <a href="mailto:support@leadflow.ai" style={styles.contactLink}>
+                                    support@leadflow.ai
                                     <ExternalLink size={12} />
                                 </a>
                             </div>
@@ -463,8 +463,8 @@ function CampusPage() {
                             </div>
                             <div>
                                 <div style={styles.contactLabel}>{t('campus.website')}</div>
-                                <a href="https://aimicromind.com" target="_blank" rel="noopener noreferrer" style={styles.contactLink}>
-                                    aimicromind.com
+                                <a href="https://leadflow.ai" target="_blank" rel="noopener noreferrer" style={styles.contactLink}>
+                                    leadflow.ai
                                     <ExternalLink size={12} />
                                 </a>
                             </div>
@@ -493,7 +493,7 @@ function CampusPage() {
 
                         <div style={styles.socialGrid}>
                             <a
-                                href="https://www.linkedin.com/company/ai-micromind/"
+                                href="https://www.linkedin.com"
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 style={styles.socialLink}
@@ -503,7 +503,7 @@ function CampusPage() {
                                 <LinkedInIcon /> LinkedIn
                             </a>
                             <a
-                                href="https://www.facebook.com/profile.php?id=61559573424749"
+                                href="https://www.facebook.com"
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 style={styles.socialLink}
@@ -513,7 +513,7 @@ function CampusPage() {
                                 <FacebookIcon /> Facebook
                             </a>
                             <a
-                                href="https://youtube.com/@aimicromind?si=FJfzwJSF9k2ns-1e"
+                                href="https://www.youtube.com"
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 style={styles.socialLink}

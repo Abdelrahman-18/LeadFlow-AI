@@ -369,7 +369,7 @@
         }
     },
     "campus": {
-        "heroTitle": "Kampasi ya MicroMind",
+        "heroTitle": "Kampasi ya LeadFlow",
         "heroSubtitle": "Jifunze kujenga na AI — iwe wewe ni mwanafunzi unayegundua mawakala, msanidi anayeendelea, au mwanzilishi anayezindua mradi wako unaofuata.",
         "sectionTitle": "Utapata Nini kutoka Kampasi",
         "sectionSubtitle": "Nyenzo tatu zilizolenga, kila moja imeundwa kukupeleka kutoka kujifunza hadi kujenga bidhaa halisi.",
@@ -399,7 +399,7 @@
                 "bullet1": "Jenga programu zilizo tayari kwa uzalishaji kwa kasi isiyo na kifani",
                 "bullet2": "Kuwa bingwa wa mtiririko wa maendeleo unaoongozwa na AI",
                 "bullet3": "Ujuzi kamili wa teknolojia: React, Node.js, PostgreSQL",
-                "bullet4": "Tumia bidhaa halisi za SAAS kwa kutumia kiolezo cha MicroMind"
+                "bullet4": "Tumia bidhaa halisi za SAAS kwa kutumia LeadFlow AI"
             },
             "founder": {
                 "title": "Njia ya Haraka ya Mwanzilishi",
@@ -414,7 +414,7 @@
     },
     "docs": {
         "heroTitle": "Nyaraka",
-        "heroSubtitle": "Kila unachohitaji kupeleka, kupanua na kumiliki Kiolezo cha MicroMind Base SAAS.",
+        "heroSubtitle": "Kila unachohitaji kupeleka, kupanua na kumiliki LeadFlow AI.",
         "searchPlaceholder": "Tafuta nyaraka...",
         "backToHub": "Nyaraka zote",
         "breadcrumbHub": "Nyaraka",
@@ -436,7 +436,7 @@
             "backendSdk": "SDK ya Backend",
             "backendSdkDesc": "SDK ya seva yenye huduma 9, middleware, vidhibiti na visaidizi vya hifadhidata.",
             "aiIntegration": "Muunganisho wa AI",
-            "aiIntegrationDesc": "Mawakala wa MicroMind Core AI, usanidi wa Co-Pilot na ruwaza za uendeshaji.",
+            "aiIntegrationDesc": "Mtiririko wa LeadFlow AI Engine (WF1-WF5), usanidi wa Co-Pilot na ruwaza za uendeshaji.",
             "saasFeatures": "Huduma za SAAS",
             "saasFeaturesDesc": "Tenanti nyingi, usajili, vipimo, usimamizi wa timu na malipo.",
             "deployment": "Kupeleka",

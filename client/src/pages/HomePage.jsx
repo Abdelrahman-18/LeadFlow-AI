@@ -1,7 +1,9 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
+import { useAuth } from '../context/AuthContext';
 import leadflowService from '../services/leadflowService';
+import { getActiveOrganizationId } from '../utils/organization';
 import {
     MessageSquare, DollarSign, Target, CheckSquare,
     Activity, Zap, ArrowRight, Loader2, Calendar, ChevronDown,
@@ -129,8 +131,12 @@ function filterDashboardDataByTimeRange(timeRange, liveSupabaseData) {
 
 function HomePage() {
     const navigate = useNavigate();
+    const { user: authUser } = useAuth();
+    const orgId = getActiveOrganizationId(authUser);
+
     const [user, setUser] = useState(null);
     const [dashboard, setDashboard] = useState(null);
+    const [liveAlerts, setLiveAlerts] = useState([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
     const [timeRange, setTimeRange] = useState('All Time');
@@ -156,23 +162,32 @@ function HomePage() {
         return () => document.removeEventListener('mousedown', handleClickOutside);
     }, []);
 
-    // Fetch live metrics from Supabase database
-    const fetchDashboardData = useCallback(async () => {
-        setLoading(true);
+    // Fetch live metrics & AI actions from Supabase database scoped to active org
+    const fetchDashboardData = useCallback(async ({ silent = false } = {}) => {
+        if (!silent) setLoading(true);
         setError(null);
 
         try {
-            const [convRes, oppRes, appRes] = await Promise.all([
+            const [convRes, oppRes, appRes, actionsRes] = await Promise.all([
                 supabase
                     .from('conversations')
-                    .select('*', { count: 'exact', head: true }),
+                    .select('*', { count: 'exact', head: true })
+                    .eq('organizationId', orgId),
                 supabase
                     .from('revenue_opportunities')
-                    .select('potentialRevenue, status'),
+                    .select('potentialRevenue, status')
+                    .eq('organizationId', orgId),
                 supabase
                     .from('approvals')
                     .select('*', { count: 'exact', head: true })
-                    .eq('status', 'PENDING')
+                    .eq('organizationId', orgId)
+                    .eq('status', 'PENDING'),
+                supabase
+                    .from('ai_actions')
+                    .select('id, actionType, riskLevel, status, title, summary, createdAt')
+                    .eq('organizationId', orgId)
+                    .order('createdAt', { ascending: false })
+                    .limit(5),
             ]);
 
             if (convRes.error) throw convRes.error;
@@ -202,13 +217,39 @@ function HomePage() {
                 winRate: calculatedWinRate,
                 pendingApprovals: pendingCount,
             });
+
+            if (actionsRes?.data?.length) {
+                setLiveAlerts(
+                    actionsRes.data.map((act) => {
+                        const risk = String(act.riskLevel || 'LOW').toUpperCase();
+                        const isHigh = risk === 'HIGH';
+                        const isMedium = risk === 'MEDIUM';
+                        return {
+                            id: act.id,
+                            text: act.summary || act.title || `${act.actionType} (${act.status})`,
+                            actionText: act.status === 'PENDING' ? 'Review Approval' : 'View Inbox',
+                            path: act.status === 'PENDING' ? '/approvals' : '/conversations',
+                            icon: isHigh ? AlertCircle : isMedium ? AlertTriangle : Zap,
+                            iconColor: isHigh ? '#EF4444' : isMedium ? ACCENT_YELLOW : '#10B981',
+                            dotColor: isHigh ? '#EF4444' : isMedium ? ACCENT_YELLOW : '#10B981',
+                            bgIcon: isHigh
+                                ? 'rgba(239, 68, 68, 0.12)'
+                                : isMedium
+                                    ? 'rgba(230, 184, 77, 0.12)'
+                                    : 'rgba(16, 185, 129, 0.12)',
+                        };
+                    })
+                );
+            } else {
+                setLiveAlerts([]);
+            }
         } catch (err) {
             console.error('Error fetching Supabase metrics:', err);
             setError(err.message || 'Failed to connect to Supabase database. Using cached dashboard dataset.');
         } finally {
-            setLoading(false);
+            if (!silent) setLoading(false);
         }
-    }, []);
+    }, [orgId]);
 
     useEffect(() => {
         const userData = localStorage.getItem('user');
@@ -233,11 +274,49 @@ function HomePage() {
             });
     }, [fetchDashboardData]);
 
+    // Realtime dashboard updates for conversations, leads, ai_actions, and approvals
+    useEffect(() => {
+        if (!orgId) return;
+
+        const channel = supabase
+            .channel(`home-live-${orgId}`)
+            .on(
+                'postgres_changes',
+                { event: '*', schema: 'public', table: 'conversations', filter: `organizationId=eq.${orgId}` },
+                () => fetchDashboardData({ silent: true })
+            )
+            .on(
+                'postgres_changes',
+                { event: '*', schema: 'public', table: 'leads', filter: `organizationId=eq.${orgId}` },
+                () => fetchDashboardData({ silent: true })
+            )
+            .on(
+                'postgres_changes',
+                { event: '*', schema: 'public', table: 'ai_actions', filter: `organizationId=eq.${orgId}` },
+                () => fetchDashboardData({ silent: true })
+            )
+            .on(
+                'postgres_changes',
+                { event: '*', schema: 'public', table: 'approvals', filter: `organizationId=eq.${orgId}` },
+                () => fetchDashboardData({ silent: true })
+            )
+            .subscribe();
+
+        return () => {
+            supabase.removeChannel(channel);
+        };
+    }, [orgId, fetchDashboardData]);
+
     // Dynamically recalculate metrics whenever `timeRange` or `supabaseMetrics` changes
     const filteredData = useMemo(
         () => filterDashboardDataByTimeRange(timeRange, supabaseMetrics),
         [timeRange, supabaseMetrics]
     );
+
+    const displayedActivity =
+        dashboard?.recentActivity?.length > 0
+            ? dashboard.recentActivity
+            : filteredData.recentActivity;
 
     // Interactive 4-card metric grid configuration bound to filteredData
     const metricCards = [
@@ -271,11 +350,11 @@ function HomePage() {
         },
     ];
 
-    // AI Insights & Alerts Feed
-    const alertsFeed = [
+    // AI Insights & Alerts Feed (prefers live Supabase ai_actions)
+    const fallbackAlerts = [
         {
             id: 'alert-1',
-            text: "High closing intent detected in 'TechFlow' conversation.",
+            text: "High closing intent detected in recent qualified conversations.",
             actionText: 'Review Transcript',
             path: '/conversations',
             icon: Zap,
@@ -285,25 +364,16 @@ function HomePage() {
         },
         {
             id: 'alert-2',
-            text: 'Sentiment dropped in 2 recent chats. Leads at risk of slipping away.',
-            actionText: 'Intervene',
-            path: '/conversations',
+            text: 'Monitor active AI threads and approve any pending outbound drafts.',
+            actionText: 'Review Approvals',
+            path: '/approvals',
             icon: AlertTriangle,
             iconColor: ACCENT_YELLOW,
             dotColor: ACCENT_YELLOW,
             bgIcon: 'rgba(230, 184, 77, 0.12)',
         },
-        {
-            id: 'alert-3',
-            text: '2 high-value proposals require your immediate approval.',
-            actionText: 'Review Approvals',
-            path: '/approvals',
-            icon: AlertCircle,
-            iconColor: '#EF4444',
-            dotColor: '#EF4444',
-            bgIcon: 'rgba(239, 68, 68, 0.12)',
-        },
     ];
+    const alertsFeed = liveAlerts.length > 0 ? liveAlerts : fallbackAlerts;
 
     return (
         <div style={{ padding: '24px 32px', maxWidth: '1200px', margin: '0 auto' }}>
@@ -443,9 +513,9 @@ function HomePage() {
                                     Recent Activity
                                 </h3>
                             </div>
-                            {filteredData.recentActivity?.length > 0 ? (
+                            {displayedActivity?.length > 0 ? (
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                                    {filteredData.recentActivity.slice(0, 5).map((activity, idx) => (
+                                    {displayedActivity.slice(0, 5).map((activity, idx) => (
                                         <div key={activity.id || idx} style={{
                                             display: 'flex', gap: '10px', alignItems: 'flex-start',
                                             padding: '10px 12px', borderRadius: '8px',

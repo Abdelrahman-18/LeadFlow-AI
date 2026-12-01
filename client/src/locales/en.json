@@ -370,7 +370,7 @@
         }
     },
     "campus": {
-        "heroTitle": "MicroMind Campus",
+        "heroTitle": "LeadFlow Academy",
         "heroSubtitle": "Learn to build with AI — whether you're a student discovering agents, a developer leveling up, or a founder launching your next venture.",
         "sectionTitle": "What You'll Get from Campus",
         "sectionSubtitle": "Three focused tracks, each designed to take you from learning to building real products.",
@@ -400,7 +400,7 @@
                 "bullet1": "Build production-ready apps at unprecedented speed",
                 "bullet2": "Master AI-assisted development workflows",
                 "bullet3": "Full stack proficiency: React, Node.js, PostgreSQL",
-                "bullet4": "Deploy real SAAS products using the MicroMind template"
+                "bullet4": "Deploy real SAAS products using LeadFlow AI"
             },
             "founder": {
                 "title": "Founder Fast Track",
@@ -415,7 +415,7 @@
     },
     "docs": {
         "heroTitle": "Documentation",
-        "heroSubtitle": "Everything you need to deploy, extend, and master the MicroMind Base SAAS Template.",
+        "heroSubtitle": "Everything you need to deploy, extend, and master LeadFlow AI.",
         "searchPlaceholder": "Search documentation...",
         "backToHub": "All Docs",
         "breadcrumbHub": "Docs",
@@ -437,7 +437,7 @@
             "backendSdk": "Backend SDK",
             "backendSdkDesc": "Server-side SDK with 9 services, middleware, controllers, and database helpers.",
             "aiIntegration": "AI Integration",
-            "aiIntegrationDesc": "MicroMind Core AI agents, Co-Pilot setup, and orchestration patterns.",
+            "aiIntegrationDesc": "LeadFlow AI Engine workflows (WF1-WF5), Co-Pilot setup, and orchestration patterns.",
             "saasFeatures": "SAAS Features",
             "saasFeaturesDesc": "Multi-tenancy, subscriptions, quotas, team management, and billing.",
             "deployment": "Deployment",

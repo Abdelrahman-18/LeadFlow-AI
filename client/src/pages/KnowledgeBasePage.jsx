@@ -1,19 +1,27 @@
-import { useState, useEffect } from 'react';
-import { useTranslation } from 'react-i18next';
+import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../supabaseClient';
+import { useAuth } from '../context/AuthContext';
 import leadflowService from '../services/leadflowService';
-import { BookOpen, Search, Plus, Loader2, X, Tag, FileText, Edit3, Trash2, ChevronDown } from 'lucide-react';
+import { getActiveOrganizationId } from '../utils/organization';
+import { BookOpen, Search, Plus, Loader2, X, FileText, Edit3, Trash2, CheckCircle, AlertCircle } from 'lucide-react';
 
 const CATEGORY_COLORS = {
-    PRODUCT: { bg: 'rgba(128, 91, 231,0.12)', text: '#9B7DF0' },
-    FAQ: { bg: 'rgba(52,211,153,0.12)', text: '#34D399' },
-    POLICY: { bg: 'rgba(251,191,36,0.12)', text: '#FBBF24' },
-    PROCESS: { bg: 'rgba(128, 91, 231,0.12)', text: '#A78BFA' },
-    TROUBLESHOOTING: { bg: 'rgba(239,68,68,0.12)', text: '#EF4444' },
+    FAQ: { bg: 'rgba(52, 211, 153, 0.12)', text: '#34D399' },
+    PRODUCT: { bg: 'rgba(128, 91, 231, 0.12)', text: '#9B7DF0' },
+    PRICE: { bg: 'rgba(230, 184, 77, 0.14)', text: '#E6B84D' },
+    POLICY: { bg: 'rgba(251, 191, 36, 0.12)', text: '#FBBF24' },
+    SHIPPING: { bg: 'rgba(56, 189, 248, 0.12)', text: '#38BDF8' },
+    RETURN: { bg: 'rgba(239, 68, 68, 0.12)', text: '#EF4444' },
+    BUSINESS_INFO: { bg: 'rgba(167, 139, 250, 0.12)', text: '#A78BFA' },
+    OTHER: { bg: 'rgba(156, 163, 175, 0.12)', text: '#9CA3AF' },
 };
 
+const CATEGORY_OPTIONS = Object.keys(CATEGORY_COLORS);
+
 function KnowledgeBasePage() {
-    const { t } = useTranslation();
+    const { user } = useAuth();
+    const orgId = getActiveOrganizationId(user);
+
     const [items, setItems] = useState([]);
     const [loading, setLoading] = useState(true);
     const [searchQuery, setSearchQuery] = useState('');
@@ -23,52 +31,57 @@ function KnowledgeBasePage() {
     const [formData, setFormData] = useState({ title: '', content: '', category: 'FAQ', tags: [] });
     const [tagInput, setTagInput] = useState('');
     const [saving, setSaving] = useState(false);
+    const [deletingId, setDeletingId] = useState(null);
+    const [statusBanner, setStatusBanner] = useState(null);
 
-    const fetchItems = async () => {
+    const fetchItems = useCallback(async () => {
         try {
             setLoading(true);
+            const params = {};
+            if (categoryFilter !== 'ALL') params.category = categoryFilter;
+            if (searchQuery.trim()) params.search = searchQuery.trim();
 
-            // 1. Fetch from Supabase knowledge_items table
-            let query = supabase
-                .from('knowledge_items')
-                .select('*')
-                .order('createdAt', { ascending: false });
+            const data = await leadflowService.getKnowledge(params);
+            const list = Array.isArray(data) ? data : (data?.items || []);
 
-            if (categoryFilter !== 'ALL') {
-                query = query.eq('category', categoryFilter);
-            }
-
-            const { data, error } = await query;
-            if (error) throw error;
-
-            const filtered = searchQuery
-                ? (data || []).filter(item =>
-                    item.title?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                    item.content?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                    (item.tags || []).some(t => t.toLowerCase().includes(searchQuery.toLowerCase()))
+            const filtered = searchQuery.trim()
+                ? list.filter(
+                    (item) =>
+                        item.title?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+                        item.content?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+                        (item.tags || []).some((t) => t.toLowerCase().includes(searchQuery.toLowerCase()))
                 )
-                : (data || []);
+                : list;
 
             setItems(filtered);
         } catch (error) {
-            console.error('Error fetching knowledge base from Supabase:', error);
+            console.error('Error fetching knowledge base:', error);
             try {
-                const params = {};
-                if (searchQuery) params.search = searchQuery;
-                if (categoryFilter !== 'ALL') params.category = categoryFilter;
-                const data = await leadflowService.getKnowledge(params);
+                let query = supabase
+                    .from('knowledge_items')
+                    .select('*')
+                    .eq('organizationId', orgId)
+                    .order('createdAt', { ascending: false });
+                if (categoryFilter !== 'ALL') {
+                    query = query.eq('category', categoryFilter);
+                }
+                const { data, error: sbErr } = await query;
+                if (sbErr) throw sbErr;
                 setItems(data || []);
-            } catch (err) {
-                console.error('Service fallback error:', err);
+            } catch (sbError) {
+                setStatusBanner({
+                    type: 'error',
+                    message: sbError?.message || 'Failed to load knowledge base articles.',
+                });
             }
         } finally {
             setLoading(false);
         }
-    };
+    }, [orgId, categoryFilter, searchQuery]);
 
     useEffect(() => {
         fetchItems();
-    }, [categoryFilter]);
+    }, [categoryFilter, orgId]);
 
     const handleSearch = (e) => {
         e.preventDefault();
@@ -83,94 +96,104 @@ function KnowledgeBasePage() {
 
     const openEdit = (item) => {
         setEditingItem(item);
-        setFormData({ title: item.title, content: item.content, category: item.category, tags: item.tags || [] });
+        const safeCategory = CATEGORY_OPTIONS.includes(item.category) ? item.category : 'FAQ';
+        setFormData({
+            title: item.title || '',
+            content: item.content || '',
+            category: safeCategory,
+            tags: item.tags || [],
+        });
         setShowCreateModal(true);
     };
 
     const handleSave = async () => {
-        if (!formData.title.trim() || !formData.content.trim()) return;
+        if (!formData.title.trim() || !formData.content.trim() || saving) return;
         setSaving(true);
+        setStatusBanner(null);
+
         try {
-            const now = new Date().toISOString();
+            let result;
             if (editingItem) {
-                const { error } = await supabase
-                    .from('knowledge_items')
-                    .update({
-                        title: formData.title,
-                        content: formData.content,
-                        category: formData.category,
-                        tags: formData.tags || [],
-                        updatedAt: now
-                    })
-                    .eq('id', editingItem.id);
-
-                if (error) throw error;
+                result = await leadflowService.updateKnowledge(editingItem.id, {
+                    title: formData.title.trim(),
+                    content: formData.content.trim(),
+                    category: formData.category,
+                    tags: formData.tags || [],
+                });
             } else {
-                const orgId = '4d01ebeb-a684-4e84-bb66-a4ed5c76f42c';
-                const { error } = await supabase
-                    .from('knowledge_items')
-                    .insert({
-                        organizationId: orgId,
-                        title: formData.title,
-                        content: formData.content,
-                        category: formData.category,
-                        tags: formData.tags || [],
-                        isActive: true,
-                        createdAt: now,
-                        updatedAt: now
-                    });
+                result = await leadflowService.createKnowledge({
+                    title: formData.title.trim(),
+                    content: formData.content.trim(),
+                    category: formData.category,
+                    tags: formData.tags || [],
+                });
+            }
 
-                if (error) throw error;
-            }
+            const chunksIndexed = result?.indexing?.chunks_indexed;
+            setStatusBanner({
+                type: 'success',
+                message: chunksIndexed !== undefined
+                    ? `Article ${editingItem ? 'updated' : 'created'} and indexed (${chunksIndexed} chunk${chunksIndexed === 1 ? '' : 's'} synced to AI vector store).`
+                    : `Article ${editingItem ? 'updated' : 'created'} and queued for AI indexing.`,
+            });
+
             setShowCreateModal(false);
-            fetchItems();
+            await fetchItems();
         } catch (error) {
-            console.error('Error saving knowledge item to Supabase:', error);
-            try {
-                if (editingItem) {
-                    await leadflowService.updateKnowledge(editingItem.id, formData);
-                } else {
-                    await leadflowService.createKnowledge(formData);
-                }
-                setShowCreateModal(false);
-                fetchItems();
-            } catch (err) {
-                console.error('Service fallback error:', err);
-            }
+            console.error('Error saving knowledge article via Express/WF4:', error);
+            setStatusBanner({
+                type: 'error',
+                message:
+                    error?.response?.data?.error ||
+                    error?.message ||
+                    'Failed to save and index article via Express/WF4.',
+            });
         } finally {
             setSaving(false);
         }
     };
 
     const handleDelete = async (id) => {
-        if (!window.confirm('Delete this knowledge item?')) return;
+        if (!window.confirm('Delete this knowledge item and remove its AI embeddings?')) return;
+        setDeletingId(id);
+        setStatusBanner(null);
+
         try {
-            const { error } = await supabase.from('knowledge_items').delete().eq('id', id);
-            if (error) throw error;
-            fetchItems();
+            const result = await leadflowService.deleteKnowledge(id);
+            const deletedChunks = result?.indexing?.deleted_chunks ?? result?.indexing?.deleted_old_chunks;
+            setStatusBanner({
+                type: 'success',
+                message: deletedChunks !== undefined
+                    ? `Article deleted (${deletedChunks} vector chunk${deletedChunks === 1 ? '' : 's'} removed).`
+                    : 'Article and its vector embeddings deleted.',
+            });
+            await fetchItems();
         } catch (error) {
-            console.error('Error deleting from Supabase:', error);
-            try {
-                await leadflowService.deleteKnowledge(id);
-                fetchItems();
-            } catch (err) {
-                console.error('Service fallback error:', err);
-            }
+            console.error('Error deleting knowledge article via Express/WF4:', error);
+            setStatusBanner({
+                type: 'error',
+                message:
+                    error?.response?.data?.error ||
+                    error?.message ||
+                    'Failed to delete article via Express/WF4.',
+            });
+        } finally {
+            setDeletingId(null);
         }
     };
 
     const addTag = () => {
         if (tagInput.trim() && !formData.tags.includes(tagInput.trim())) {
-            setFormData(prev => ({ ...prev, tags: [...prev.tags, tagInput.trim()] }));
+            setFormData((prev) => ({ ...prev, tags: [...prev.tags, tagInput.trim()] }));
             setTagInput('');
         }
     };
 
     const removeTag = (tag) => {
-        setFormData(prev => ({ ...prev, tags: prev.tags.filter(t => t !== tag) }));
+        setFormData((prev) => ({ ...prev, tags: prev.tags.filter((t) => t !== tag) }));
     };
 
-    const categories = ['ALL', ...Object.keys(CATEGORY_COLORS)];
+    const categories = ['ALL', ...CATEGORY_OPTIONS];
 
     return (
         <div style={{ padding: '24px 32px', maxWidth: '1100px', margin: '0 auto' }}>
@@ -190,7 +213,7 @@ function KnowledgeBasePage() {
                         </h1>
                     </div>
                     <p style={{ margin: '6px 0 0 0', fontSize: '13px', color: 'var(--text-muted, #888)' }}>
-                        Manage FAQs, policies, and reference materials
+                        Manage FAQs, products, shipping, and policies automatically indexed into pgvector RAG
                     </p>
                 </div>
                 <button
@@ -207,9 +230,41 @@ function KnowledgeBasePage() {
                 </button>
             </div>
 
+            {statusBanner && (
+                <div style={{
+                    marginBottom: '18px',
+                    padding: '12px 16px',
+                    borderRadius: '10px',
+                    background: statusBanner.type === 'error'
+                        ? 'rgba(239, 68, 68, 0.12)'
+                        : 'rgba(52, 211, 153, 0.12)',
+                    border: statusBanner.type === 'error'
+                        ? '1px solid rgba(239, 68, 68, 0.35)'
+                        : '1px solid rgba(52, 211, 153, 0.35)',
+                    color: statusBanner.type === 'error' ? '#FCA5A5' : '#34D399',
+                    fontSize: '13px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '10px',
+                }}>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        {statusBanner.type === 'error' ? <AlertCircle size={15} /> : <CheckCircle size={15} />}
+                        {statusBanner.message}
+                    </span>
+                    <button
+                        type="button"
+                        onClick={() => setStatusBanner(null)}
+                        style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer' }}
+                    >
+                        <X size={15} />
+                    </button>
+                </div>
+            )}
+
             {/* Search + Filters */}
-            <div style={{ display: 'flex', gap: '16px', marginBottom: '20px', alignItems: 'center' }}>
-                <form onSubmit={handleSearch} style={{ position: 'relative', flex: 1, maxWidth: '400px' }}>
+            <div style={{ display: 'flex', gap: '16px', marginBottom: '20px', alignItems: 'center', flexWrap: 'wrap' }}>
+                <form onSubmit={handleSearch} style={{ position: 'relative', flex: 1, minWidth: '240px', maxWidth: '400px' }}>
                     <Search size={16} style={{
                         position: 'absolute', left: '14px', top: '50%',
                         transform: 'translateY(-50%)', color: 'var(--text-muted, #666)'
@@ -229,7 +284,7 @@ function KnowledgeBasePage() {
                     />
                 </form>
                 <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                    {categories.map(cat => (
+                    {categories.map((cat) => (
                         <button
                             key={cat}
                             onClick={() => setCategoryFilter(cat)}
@@ -261,7 +316,7 @@ function KnowledgeBasePage() {
                         No articles yet
                     </div>
                     <div style={{ fontSize: '13px', marginBottom: '20px' }}>
-                        Create your first knowledge base article
+                        Create your first knowledge base article to train the AI assistant
                     </div>
                     <button onClick={openCreate} style={{
                         padding: '10px 24px', borderRadius: '10px', border: 'none',
@@ -273,15 +328,15 @@ function KnowledgeBasePage() {
                 </div>
             ) : (
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '16px' }}>
-                    {items.map(item => (
+                    {items.map((item) => (
                         <div key={item.id} style={{
                             padding: '20px', borderRadius: '12px',
                             background: 'var(--bg-surface, #1E2025)',
                             border: '1px solid var(--border-subtle, #2a2a2a)',
                             transition: 'all 0.2s'
                         }}
-                            onMouseEnter={(e) => e.currentTarget.style.borderColor = 'rgba(128, 91, 231,0.3)'}
-                            onMouseLeave={(e) => e.currentTarget.style.borderColor = 'var(--border-subtle, #2a2a2a)'}
+                            onMouseEnter={(e) => { e.currentTarget.style.borderColor = 'rgba(128, 91, 231,0.3)'; }}
+                            onMouseLeave={(e) => { e.currentTarget.style.borderColor = 'var(--border-subtle, #2a2a2a)'; }}
                         >
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '12px' }}>
                                 <span style={{
@@ -290,22 +345,32 @@ function KnowledgeBasePage() {
                                     background: CATEGORY_COLORS[item.category]?.bg || 'rgba(107,114,128,0.12)',
                                     color: CATEGORY_COLORS[item.category]?.text || '#9CA3AF'
                                 }}>
-                                    {item.category || 'General'}
+                                    {item.category || 'OTHER'}
                                 </span>
                                 <div style={{ display: 'flex', gap: '4px' }}>
-                                    <button onClick={() => openEdit(item)} style={{
-                                        padding: '4px', borderRadius: '6px', border: 'none',
-                                        background: 'transparent', color: 'var(--text-muted, #666)',
-                                        cursor: 'pointer'
-                                    }}>
+                                    <button
+                                        onClick={() => openEdit(item)}
+                                        disabled={deletingId === item.id}
+                                        style={{
+                                            padding: '4px', borderRadius: '6px', border: 'none',
+                                            background: 'transparent', color: 'var(--text-muted, #666)',
+                                            cursor: 'pointer'
+                                        }}
+                                        title="Edit & re-index"
+                                    >
                                         <Edit3 size={14} />
                                     </button>
-                                    <button onClick={() => handleDelete(item.id)} style={{
-                                        padding: '4px', borderRadius: '6px', border: 'none',
-                                        background: 'transparent', color: 'var(--text-muted, #666)',
-                                        cursor: 'pointer'
-                                    }}>
-                                        <Trash2 size={14} />
+                                    <button
+                                        onClick={() => handleDelete(item.id)}
+                                        disabled={deletingId === item.id}
+                                        style={{
+                                            padding: '4px', borderRadius: '6px', border: 'none',
+                                            background: 'transparent', color: deletingId === item.id ? '#EF4444' : 'var(--text-muted, #666)',
+                                            cursor: deletingId === item.id ? 'not-allowed' : 'pointer'
+                                        }}
+                                        title="Delete article & embeddings"
+                                    >
+                                        {deletingId === item.id ? <Loader2 className="spin" size={14} /> : <Trash2 size={14} />}
                                     </button>
                                 </div>
                             </div>
@@ -339,9 +404,9 @@ function KnowledgeBasePage() {
                     position: 'fixed', inset: 0, zIndex: 1000,
                     display: 'flex', alignItems: 'center', justifyContent: 'center',
                     background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)'
-                }} onClick={() => setShowCreateModal(false)}>
+                }} onClick={() => { if (!saving) setShowCreateModal(false); }}>
                     <div style={{
-                        width: '560px', maxHeight: '80vh', overflowY: 'auto',
+                        width: '560px', maxHeight: '85vh', overflowY: 'auto',
                         padding: '28px', borderRadius: '16px',
                         background: 'var(--bg-surface, #1E2025)',
                         border: '1px solid var(--border-subtle, #333)'
@@ -350,7 +415,11 @@ function KnowledgeBasePage() {
                             <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 700, color: 'var(--text-primary, #F5F6FA)' }}>
                                 {editingItem ? 'Edit Article' : 'New Article'}
                             </h3>
-                            <button onClick={() => setShowCreateModal(false)} style={{ padding: '4px', borderRadius: '6px', border: 'none', background: 'transparent', color: 'var(--text-muted, #888)', cursor: 'pointer' }}>
+                            <button
+                                onClick={() => { if (!saving) setShowCreateModal(false); }}
+                                disabled={saving}
+                                style={{ padding: '4px', borderRadius: '6px', border: 'none', background: 'transparent', color: 'var(--text-muted, #888)', cursor: saving ? 'not-allowed' : 'pointer' }}
+                            >
                                 <X size={18} />
                             </button>
                         </div>
@@ -358,25 +427,25 @@ function KnowledgeBasePage() {
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
                             <div>
                                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-muted, #888)', marginBottom: '6px' }}>Title</label>
-                                <input type="text" value={formData.title}
-                                    onChange={(e) => setFormData(prev => ({ ...prev, title: e.target.value }))}
+                                <input type="text" value={formData.title} disabled={saving}
+                                    onChange={(e) => setFormData((prev) => ({ ...prev, title: e.target.value }))}
                                     placeholder="Article title"
                                     style={{ width: '100%', padding: '10px 14px', borderRadius: '8px', border: '1px solid var(--border-subtle, #333)', background: 'var(--bg-input, #262626)', color: 'var(--text-primary, #F5F6FA)', fontSize: '13px', outline: 'none', boxSizing: 'border-box' }} />
                             </div>
                             <div>
                                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-muted, #888)', marginBottom: '6px' }}>Category</label>
-                                <select value={formData.category}
-                                    onChange={(e) => setFormData(prev => ({ ...prev, category: e.target.value }))}
+                                <select value={formData.category} disabled={saving}
+                                    onChange={(e) => setFormData((prev) => ({ ...prev, category: e.target.value }))}
                                     style={{ width: '100%', padding: '10px 14px', borderRadius: '8px', border: '1px solid var(--border-subtle, #333)', background: 'var(--bg-input, #262626)', color: 'var(--text-primary, #F5F6FA)', fontSize: '13px', outline: 'none' }}>
-                                    {Object.keys(CATEGORY_COLORS).map(cat => (
+                                    {CATEGORY_OPTIONS.map((cat) => (
                                         <option key={cat} value={cat}>{cat}</option>
                                     ))}
                                 </select>
                             </div>
                             <div>
                                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-muted, #888)', marginBottom: '6px' }}>Content</label>
-                                <textarea value={formData.content}
-                                    onChange={(e) => setFormData(prev => ({ ...prev, content: e.target.value }))}
+                                <textarea value={formData.content} disabled={saving}
+                                    onChange={(e) => setFormData((prev) => ({ ...prev, content: e.target.value }))}
                                     placeholder="Write your article content here..."
                                     rows={6}
                                     style={{ width: '100%', padding: '10px 14px', borderRadius: '8px', border: '1px solid var(--border-subtle, #333)', background: 'var(--bg-input, #262626)', color: 'var(--text-primary, #F5F6FA)', fontSize: '13px', outline: 'none', resize: 'vertical', boxSizing: 'border-box', fontFamily: 'inherit', lineHeight: 1.5 }} />
@@ -384,12 +453,12 @@ function KnowledgeBasePage() {
                             <div>
                                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-muted, #888)', marginBottom: '6px' }}>Tags</label>
                                 <div style={{ display: 'flex', gap: '8px' }}>
-                                    <input type="text" value={tagInput}
+                                    <input type="text" value={tagInput} disabled={saving}
                                         onChange={(e) => setTagInput(e.target.value)}
                                         onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addTag(); } }}
                                         placeholder="Add a tag and press Enter"
                                         style={{ flex: 1, padding: '10px 14px', borderRadius: '8px', border: '1px solid var(--border-subtle, #333)', background: 'var(--bg-input, #262626)', color: 'var(--text-primary, #F5F6FA)', fontSize: '13px', outline: 'none' }} />
-                                    <button onClick={addTag} style={{ padding: '10px 16px', borderRadius: '8px', border: 'none', background: 'rgba(128, 91, 231,0.15)', color: '#9B7DF0', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}>Add</button>
+                                    <button onClick={addTag} disabled={saving} style={{ padding: '10px 16px', borderRadius: '8px', border: 'none', background: 'rgba(128, 91, 231,0.15)', color: '#9B7DF0', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}>Add</button>
                                 </div>
                                 {formData.tags.length > 0 && (
                                     <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '8px' }}>
@@ -401,7 +470,7 @@ function KnowledgeBasePage() {
                                                 color: '#9B7DF0', fontSize: '11px'
                                             }}>
                                                 #{tag}
-                                                <button onClick={() => removeTag(tag)} style={{ padding: 0, border: 'none', background: 'transparent', color: '#9B7DF0', cursor: 'pointer', fontSize: '12px', lineHeight: 1 }}>×</button>
+                                                <button onClick={() => removeTag(tag)} disabled={saving} style={{ padding: 0, border: 'none', background: 'transparent', color: '#9B7DF0', cursor: 'pointer', fontSize: '12px', lineHeight: 1 }}>×</button>
                                             </span>
                                         ))}
                                     </div>
@@ -410,14 +479,19 @@ function KnowledgeBasePage() {
                             <button onClick={handleSave} disabled={!formData.title.trim() || !formData.content.trim() || saving}
                                 style={{
                                     padding: '12px', borderRadius: '10px', border: 'none',
-                                    background: !formData.title.trim() || !formData.content.trim()
+                                    background: !formData.title.trim() || !formData.content.trim() || saving
                                         ? 'rgba(128, 91, 231,0.3)' : 'var(--brand-gradient)',
                                     color: '#fff', fontSize: '14px', fontWeight: 600,
-                                    cursor: !formData.title.trim() || !formData.content.trim() ? 'not-allowed' : 'pointer',
+                                    cursor: !formData.title.trim() || !formData.content.trim() || saving ? 'not-allowed' : 'pointer',
                                     display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
                                     marginTop: '8px'
                                 }}>
-                                {saving ? <><Loader2 className="spin" size={16} /> Saving...</> : editingItem ? 'Update Article' : 'Create Article'}
+                                {saving ? (
+                                    <>
+                                        <Loader2 className="spin" size={16} />
+                                        Indexing in AI Knowledge Base...
+                                    </>
+                                ) : editingItem ? 'Update & Re-index Article' : 'Create & Index Article'}
                             </button>
                         </div>
                     </div>

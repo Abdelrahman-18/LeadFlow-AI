@@ -1,4 +1,4 @@
-# MicroMind V4 Embedded SDK
+# LeadFlow V4 Embedded SDK
 
 A comprehensive UI component library for building enterprise SAAS applications with the **Executive Gold** design system.
 
@@ -442,4 +442,4 @@ Future components planned:
 
 ## 📄 License
 
-Internal use only - MicroMind V4 SDK
+Internal use only - LeadFlow V4 SDK

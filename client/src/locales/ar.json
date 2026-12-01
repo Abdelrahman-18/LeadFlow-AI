@@ -369,7 +369,7 @@
         }
     },
     "campus": {
-        "heroTitle": "أكاديمية MicroMind",
+        "heroTitle": "أكاديمية LeadFlow",
         "heroSubtitle": "تعلّم البناء بالذكاء الاصطناعي — سواء كنت طالباً يكتشف الوكلاء الذكيين، أو مطوراً يرتقي بمهاراته، أو مؤسساً يطلق مشروعه القادم.",
         "sectionTitle": "ماذا ستحصل عليه من الأكاديمية",
         "sectionSubtitle": "ثلاثة مسارات مركّزة، كل منها مصمّم لنقلك من التعلّم إلى بناء منتجات حقيقية.",
@@ -399,7 +399,7 @@
                 "bullet1": "بناء تطبيقات جاهزة للإنتاج بسرعة غير مسبوقة",
                 "bullet2": "إتقان سير عمل التطوير بمساعدة الذكاء الاصطناعي",
                 "bullet3": "إجادة كاملة: React و Node.js و PostgreSQL",
-                "bullet4": "نشر منتجات SAAS حقيقية باستخدام قالب MicroMind"
+                "bullet4": "نشر منتجات SAAS حقيقية باستخدام LeadFlow AI"
             },
             "founder": {
                 "title": "المسار السريع للمؤسسين",
@@ -414,7 +414,7 @@
     },
     "docs": {
         "heroTitle": "التوثيق",
-        "heroSubtitle": "كل ما تحتاجه لنشر وتوسيع وإتقان قالب MicroMind Base SAAS.",
+        "heroSubtitle": "كل ما تحتاجه لنشر وتوسيع وإتقان LeadFlow AI.",
         "searchPlaceholder": "البحث في التوثيق...",
         "backToHub": "جميع المستندات",
         "breadcrumbHub": "التوثيق",
@@ -436,7 +436,7 @@
             "backendSdk": "SDK الخادم",
             "backendSdkDesc": "SDK الخادم مع 9 خدمات وبرمجيات وسيطة ومتحكمات ومساعدات قواعد البيانات.",
             "aiIntegration": "تكامل الذكاء الاصطناعي",
-            "aiIntegrationDesc": "وكلاء MicroMind Core AI وإعداد Co-Pilot وأنماط التنسيق.",
+            "aiIntegrationDesc": "محرك LeadFlow AI (WF1-WF5) وإعداد Co-Pilot وأنماط التنسيق.",
             "saasFeatures": "ميزات SAAS",
             "saasFeaturesDesc": "متعدد المستأجرين والاشتراكات والحصص وإدارة الفريق والفوترة.",
             "deployment": "النشر",

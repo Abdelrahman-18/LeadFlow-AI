@@ -5,6 +5,7 @@ import { supabase } from '../supabaseClient';
 import dashboardService from '../services/dashboardService';
 import DashboardCard from '../components/analytics/DashboardCard';
 import DashboardForm from '../components/analytics/DashboardForm';
+import { getActiveOrganizationId, getActiveUser } from '../utils/organization';
 import './DashboardsPage.css';
 
 const DashboardsPage = () => {
@@ -35,10 +36,12 @@ const DashboardsPage = () => {
     const fetchDashboards = async () => {
         try {
             setLoading(true);
-            // 1. Fetch from Supabase dashboards table
+            // 1. Fetch from Supabase dashboards table scoped to active org
+            const orgId = getActiveOrganizationId();
             const { data, error } = await supabase
                 .from('dashboards')
                 .select('*')
+                .eq('organizationId', orgId)
                 .order('createdAt', { ascending: false });
 
             if (error) throw error;
@@ -58,14 +61,19 @@ const DashboardsPage = () => {
 
     const handleCreateDashboard = async (formData) => {
         try {
-            const orgId = '4d01ebeb-a684-4e84-bb66-a4ed5c76f42c';
-            const userId = 'c4c51d3f-9758-4728-b95f-9266e0708889';
+            await dashboardService.createDashboard(formData);
+            fetchDashboards();
+            setShowCreateModal(false);
+        } catch (error) {
+            console.error('Error creating dashboard via Express, falling back to Supabase:', error);
+            const orgId = getActiveOrganizationId();
+            const activeUser = getActiveUser();
             const now = new Date().toISOString();
-            const { error } = await supabase
+            const { error: sbErr } = await supabase
                 .from('dashboards')
                 .insert({
                     organizationId: orgId,
-                    userId: userId,
+                    ...(activeUser?.id ? { userId: activeUser.id } : {}),
                     title: formData.title,
                     description: formData.description || '',
                     sqlQuery: formData.sqlQuery || '',
@@ -75,19 +83,9 @@ const DashboardsPage = () => {
                     updatedAt: now
                 });
 
-            if (error) throw error;
+            if (sbErr) throw sbErr;
             fetchDashboards();
             setShowCreateModal(false);
-        } catch (error) {
-            console.error('Error creating dashboard in Supabase:', error);
-            try {
-                await dashboardService.createDashboard(formData);
-                fetchDashboards();
-                setShowCreateModal(false);
-            } catch (err) {
-                console.error('Service fallback error:', err);
-                throw err;
-            }
         }
     };
 
