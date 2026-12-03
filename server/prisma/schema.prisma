@@ -19,14 +19,27 @@ model Organization {
   name               String
   slug               String    @unique
   logo               String?
-  settings           Json?
-  systemPrompt       String?
-  autonomyMode       String    @default("approval")
-  telegramBotToken   String?
-  messengerPageId    String?   @unique
-  messengerPageToken String?
-  followupDelayHours Int       @default(24)
-  maxFollowups       Int       @default(3)
+  settings                  Json?
+  businessType              String    @default("ECOMMERCE")
+  systemPrompt              String?
+  escalationRules           String?
+  enabledTools              Json      @default("[\"search_kb\"]")
+  autonomyMode              String    @default("approval")
+  telegramBotToken          String?
+  messengerPageId           String?   @unique
+  messengerPageToken        String?
+  metaVerifyToken           String?   @default("leadflow_meta_verify_token")
+  facebookPageId            String?   @unique
+  facebookPageAccessToken   String?
+  whatsappPhoneNumberId     String?   @unique
+  whatsappBusinessAccountId String?
+  whatsappAccessToken       String?
+  whatsappFollowupTemplate  String?
+  instagramAccountId        String?   @unique
+  instagramAccessToken      String?
+  instagramApiHost          String?   @default("graph.facebook.com")
+  followupDelayHours        Int       @default(24)
+  maxFollowups              Int       @default(3)
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @default(now()) @updatedAt
 
@@ -51,6 +64,7 @@ model Organization {
   invitations     Invitation[]
 
   @@index([slug])
+  @@index([metaVerifyToken])
   @@map("organizations")
 }
 

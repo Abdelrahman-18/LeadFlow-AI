@@ -945,8 +945,105 @@ router.get('/team', async (req, res) => {
     }
 });
 
+const ALLOWED_ORGANIZATION_TOOLS = [
+    'search_kb',
+    'lookup_products',
+    'create_order_draft',
+    'check_available_slots',
+    'book_appointment',
+];
+
+const CHANNEL_NON_SECRET_FIELDS = [
+    'metaVerifyToken',
+    'facebookPageId',
+    'whatsappPhoneNumberId',
+    'whatsappBusinessAccountId',
+    'whatsappFollowupTemplate',
+    'instagramAccountId',
+    'instagramApiHost',
+];
+
+const CHANNEL_SECRET_FIELDS = [
+    'telegramBotToken',
+    'facebookPageAccessToken',
+    'whatsappAccessToken',
+    'instagramAccessToken',
+];
+
+function formatOrganizationSettingsResponse(org) {
+    const webhookBase = String(
+        process.env.N8N_WEBHOOK_BASE_URL || 'http://localhost:5678/webhook'
+    ).replace(/\/+$/, '');
+
+    return {
+        organizationId: org.id,
+        name: org.name,
+        slug: org.slug,
+        logo: org.logo,
+        settings: org.settings,
+        subscription: org.subscription
+            ? {
+                  plan: org.subscription.plan,
+                  status: org.subscription.status,
+              }
+            : null,
+        businessType: org.businessType || 'ECOMMERCE',
+        systemPrompt: org.systemPrompt || '',
+        escalationRules: org.escalationRules || '',
+        enabledTools: Array.isArray(org.enabledTools) ? org.enabledTools : ['search_kb'],
+        autonomyMode: org.autonomyMode || 'approval',
+        metaVerifyToken: org.metaVerifyToken || null,
+        facebookPageId: org.facebookPageId || org.messengerPageId || null,
+        whatsappPhoneNumberId: org.whatsappPhoneNumberId || null,
+        whatsappBusinessAccountId: org.whatsappBusinessAccountId || null,
+        whatsappFollowupTemplate: org.whatsappFollowupTemplate || null,
+        instagramAccountId: org.instagramAccountId || null,
+        instagramApiHost: org.instagramApiHost || 'graph.facebook.com',
+        hasTelegramBotToken: Boolean(org.telegramBotToken),
+        hasFacebookPageAccessToken: Boolean(
+            org.facebookPageAccessToken || org.messengerPageToken
+        ),
+        hasWhatsappAccessToken: Boolean(org.whatsappAccessToken),
+        hasInstagramAccessToken: Boolean(org.instagramAccessToken),
+        webhookUrls: {
+            telegram: `${webhookBase}/inbound-telegram`,
+            messenger: `${webhookBase}/inbound-messenger`,
+            whatsapp: `${webhookBase}/inbound-whatsapp`,
+            instagram: `${webhookBase}/inbound-instagram`,
+        },
+    };
+}
+
 // ============================================================================
-// SETTINGS — Organization settings
+// ORGANIZATIONS — Admin workspace switcher list
+// ============================================================================
+router.get('/organizations', async (req, res) => {
+    try {
+        const isAdmin = String(req.user?.role || '').toUpperCase() === 'ADMIN';
+        const organizations = await prisma.organization.findMany({
+            ...(isAdmin ? {} : { where: { id: req.organizationId } }),
+            select: {
+                id: true,
+                name: true,
+                slug: true,
+                businessType: true,
+            },
+            orderBy: { createdAt: 'asc' },
+        });
+
+        return res.json({
+            organizations,
+            items: organizations,
+            activeOrganizationId: req.organizationId,
+        });
+    } catch (error) {
+        console.error('[LeadFlow Organizations] Error:', error);
+        return res.status(500).json({ error: 'Failed to fetch organizations' });
+    }
+});
+
+// ============================================================================
+// SETTINGS — Organization, AI Agent & Omnichannel settings
 // ============================================================================
 router.get('/settings', async (req, res) => {
     try {
@@ -957,16 +1054,7 @@ router.get('/settings', async (req, res) => {
 
         if (!org) return res.status(404).json({ error: 'Organization not found' });
 
-        res.json({
-            name: org.name,
-            slug: org.slug,
-            logo: org.logo,
-            settings: org.settings,
-            subscription: org.subscription ? {
-                plan: org.subscription.plan,
-                status: org.subscription.status
-            } : null
-        });
+        res.json(formatOrganizationSettingsResponse(org));
     } catch (error) {
         console.error('[LeadFlow Settings] Error:', error);
         res.status(500).json({ error: 'Failed to fetch settings' });
@@ -975,16 +1063,124 @@ router.get('/settings', async (req, res) => {
 
 router.put('/settings', async (req, res) => {
     try {
-        const { settings } = req.body;
+        const {
+            settings,
+            businessType,
+            systemPrompt,
+            escalationRules,
+            enabledTools,
+            autonomyMode,
+        } = req.body || {};
+
+        const updateData = {};
+
+        if (settings !== undefined) {
+            updateData.settings = settings && typeof settings === 'object' ? settings : {};
+        }
+        if (businessType !== undefined) {
+            const cleanType = String(businessType || '').trim().toUpperCase();
+            if (!cleanType) {
+                return res.status(400).json({ error: 'businessType cannot be empty' });
+            }
+            updateData.businessType = cleanType;
+        }
+        if (systemPrompt !== undefined) {
+            updateData.systemPrompt = systemPrompt === null ? null : String(systemPrompt).trim();
+        }
+        if (escalationRules !== undefined) {
+            updateData.escalationRules =
+                escalationRules === null ? null : String(escalationRules).trim();
+        }
+        if (autonomyMode !== undefined) {
+            const cleanMode = String(autonomyMode || '').trim().toLowerCase();
+            if (!['autopilot', 'approval'].includes(cleanMode)) {
+                return res
+                    .status(400)
+                    .json({ error: 'autonomyMode must be either "autopilot" or "approval"' });
+            }
+            updateData.autonomyMode = cleanMode;
+        }
+        if (enabledTools !== undefined) {
+            if (!Array.isArray(enabledTools)) {
+                return res.status(400).json({ error: 'enabledTools must be an array' });
+            }
+            const cleanedTools = [
+                ...new Set(enabledTools.map((t) => String(t || '').trim().toLowerCase()).filter(Boolean)),
+            ];
+            const invalidTools = cleanedTools.filter(
+                (t) => !ALLOWED_ORGANIZATION_TOOLS.includes(t)
+            );
+            if (invalidTools.length > 0) {
+                return res.status(400).json({
+                    error: `Unsupported tools in enabledTools: ${invalidTools.join(', ')}`,
+                    allowedTools: ALLOWED_ORGANIZATION_TOOLS,
+                });
+            }
+            updateData.enabledTools = cleanedTools;
+        }
+
         const org = await prisma.organization.update({
             where: { id: req.organizationId },
-            data: { settings: settings || {} }
+            data: updateData,
+            include: { subscription: true },
         });
 
-        res.json({ message: 'Settings updated', settings: org.settings });
+        res.json({
+            message: 'Settings updated',
+            ...formatOrganizationSettingsResponse(org),
+        });
     } catch (error) {
         console.error('[LeadFlow Settings Update] Error:', error);
         res.status(500).json({ error: 'Failed to update settings' });
+    }
+});
+
+router.put('/settings/channels', async (req, res) => {
+    try {
+        const body = req.body || {};
+        const updateData = {};
+
+        for (const field of CHANNEL_NON_SECRET_FIELDS) {
+            if (Object.prototype.hasOwnProperty.call(body, field)) {
+                const rawVal = body[field];
+                const trimmed = rawVal === null || rawVal === undefined ? '' : String(rawVal).trim();
+                if (field === 'instagramApiHost') {
+                    updateData[field] = trimmed || 'graph.facebook.com';
+                } else if (field === 'metaVerifyToken') {
+                    if (trimmed) updateData[field] = trimmed;
+                } else {
+                    updateData[field] = trimmed || null;
+                }
+            }
+        }
+
+        for (const secretField of CHANNEL_SECRET_FIELDS) {
+            if (Object.prototype.hasOwnProperty.call(body, secretField)) {
+                const rawSecret = body[secretField];
+                if (typeof rawSecret === 'string' && rawSecret.trim().length > 0) {
+                    updateData[secretField] = rawSecret.trim();
+                }
+            }
+        }
+
+        const org = await prisma.organization.update({
+            where: { id: req.organizationId },
+            data: updateData,
+            include: { subscription: true },
+        });
+
+        return res.json({
+            message: 'Channel credentials updated',
+            ...formatOrganizationSettingsResponse(org),
+        });
+    } catch (error) {
+        if (error?.code === 'P2002') {
+            return res.status(409).json({
+                error: 'That channel asset ID is already linked to another organization',
+            });
+        }
+        console.error('[LeadFlow Channel Settings Update] Error:', error);
+        return res.status(500).json({ error: 'Failed to update channel settings' });
     }
 });
 

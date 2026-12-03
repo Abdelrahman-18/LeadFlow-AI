@@ -107,8 +107,26 @@ async function authMiddleware(req, res, next) {
         const token = authHeader.substring(7).trim();
         const user = await verifyAuthToken(token);
 
+        let resolvedOrgId = user.organizationId || DEFAULT_ORG_ID;
+        const requestedOrgId = String(req.headers['x-organization-id'] || '').trim();
+
+        if (requestedOrgId && String(user.role || '').toUpperCase() === 'ADMIN') {
+            const targetOrg = await prisma.organization.findFirst({
+                where: {
+                    OR: [{ id: requestedOrgId }, { slug: requestedOrgId }],
+                },
+                select: { id: true },
+            });
+
+            if (!targetOrg) {
+                return res.status(404).json({ error: 'Target organization not found' });
+            }
+
+            resolvedOrgId = targetOrg.id;
+        }
+
         req.user = user;
-        req.organizationId = user.organizationId || DEFAULT_ORG_ID;
+        req.organizationId = resolvedOrgId;
         return next();
     } catch (error) {
         const status = error.statusCode || 401;

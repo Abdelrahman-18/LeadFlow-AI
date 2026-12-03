@@ -2,7 +2,7 @@
   "id": "p3U0iFeYbkHJglOK",
   "name": "WF1 - Inbound Chat & Qualification Engine",
   "active": true,
-  "versionId": "8e9e8e64-bf1c-4c89-9887-13b2fd690219",
+  "versionId": "f27189c0-8281-4022-b039-a95529a4901a",
   "nodes": [
     {
       "id": "a1000000-0001-4000-8000-000000000001",
@@ -10,8 +10,8 @@
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2.1,
       "position": [
-        160,
-        140
+        140,
+        120
       ],
       "webhookId": "b1000000-0001-4000-8000-000000000001",
       "parameters": {
@@ -27,8 +27,8 @@
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2.1,
       "position": [
-        160,
-        420
+        140,
+        320
       ],
       "webhookId": "b1000000-0002-4000-8000-000000000002",
       "parameters": {
@@ -43,61 +43,17 @@
       }
     },
     {
-      "id": "a1000000-0003-4000-8000-000000000003",
-      "name": "Verify Meta Token",
-      "type": "n8n-nodes-base.if",
-      "typeVersion": 2.2,
-      "position": [
-        440,
-        320
-      ],
-      "parameters": {
-        "conditions": {
-          "options": {
-            "caseSensitive": true,
-            "leftValue": "",
-            "typeValidation": "strict",
-            "version": 2
-          },
-          "conditions": [
-            {
-              "id": "cond-meta-mode",
-              "leftValue": "={{ $json.query['hub.mode'] }}",
-              "rightValue": "subscribe",
-              "operator": {
-                "type": "string",
-                "operation": "equals",
-                "name": "filter.operator.equals"
-              }
-            },
-            {
-              "id": "cond-meta-verify-token",
-              "leftValue": "={{ $json.query['hub.verify_token'] }}",
-              "rightValue": "={{ $env.META_VERIFY_TOKEN || 'leadflow_verify_token' }}",
-              "operator": {
-                "type": "string",
-                "operation": "equals",
-                "name": "filter.operator.equals"
-              }
-            }
-          ],
-          "combinator": "and"
-        },
-        "options": {}
-      }
-    },
-    {
       "id": "a1000000-0004-4000-8000-000000000004",
       "name": "Return Meta Challenge",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
       "position": [
-        720,
-        240
+        920,
+        220
       ],
       "parameters": {
         "respondWith": "text",
-        "responseBody": "={{ $json.query['hub.challenge'] }}",
+        "responseBody": "={{ $('Lookup Meta Verify Token').item.json.hub_challenge }}",
         "options": {
           "responseCode": 200,
           "responseHeaders": {
@@ -117,7 +73,7 @@
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
       "position": [
-        720,
+        920,
         380
       ],
       "parameters": {
@@ -135,93 +91,13 @@
       "typeVersion": 1.1,
       "position": [
         440,
-        540
+        580
       ],
       "parameters": {
         "respondWith": "text",
         "responseBody": "EVENT_RECEIVED",
         "options": {
           "responseCode": 200
-        }
-      }
-    },
-    {
-      "id": "a1000000-0007-4000-8000-000000000007",
-      "name": "Filter Valid Messenger Text",
-      "type": "n8n-nodes-base.if",
-      "typeVersion": 2.2,
-      "position": [
-        720,
-        540
-      ],
-      "parameters": {
-        "conditions": {
-          "options": {
-            "caseSensitive": true,
-            "leftValue": "",
-            "typeValidation": "strict",
-            "version": 2
-          },
-          "conditions": [
-            {
-              "id": "cond-msg-text-not-empty",
-              "leftValue": "={{ $json.body.entry?.[0]?.messaging?.[0]?.message?.text }}",
-              "rightValue": "",
-              "operator": {
-                "type": "string",
-                "operation": "notEmpty",
-                "singleValue": true
-              }
-            },
-            {
-              "id": "cond-msg-not-echo",
-              "leftValue": "={{ $json.body.entry?.[0]?.messaging?.[0]?.message?.is_echo || false }}",
-              "rightValue": true,
-              "operator": {
-                "type": "boolean",
-                "operation": "notEquals"
-              }
-            }
-          ],
-          "combinator": "and"
-        },
-        "options": {}
-      }
-    },
-    {
-      "id": "a1000000-0008-4000-8000-000000000008",
-      "name": "Normalize Inbound Payload",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [
-        1020,
-        340
-      ],
-      "parameters": {
-        "mode": "runOnceForAllItems",
-        "jsCode": "const body = $json.body || {};\nconst query = $json.query || {};\n\n// Case 1: Telegram payload\nif (body.message && body.message.chat) {\n  const text = (body.message.text || '').trim();\n  if (!text) return []; // Ignore stickers, photos without captions, join events\n  const firstName = body.message.from?.first_name || '';\n  const lastName = body.message.from?.last_name || '';\n  return [{\n    json: {\n      channel: 'TELEGRAM',\n      channel_lower: 'telegram',\n      org_lookup_key: query.organization_id || query.tenant_id || 'default-tenant',\n      external_user_id: String(body.message.chat.id),\n      customer_name: `${firstName} ${lastName}`.trim() || body.message.from?.username || 'Telegram User',\n      message_text: text,\n      external_message_id: String(body.message.message_id || '')\n    }\n  }];\n}\n\n// Case 2: Facebook Messenger payload\nif (body.entry && body.entry[0]?.messaging?.[0]) {\n  const entry = body.entry[0];\n  const event = entry.messaging[0];\n  const text = (event.message?.text || '').trim();\n  if (!text || event.message?.is_echo) return [];\n  return [{\n    json: {\n      channel: 'MESSENGER',\n      channel_lower: 'messenger',\n      org_lookup_key: query.organization_id || query.tenant_id || String(entry.id),\n      external_user_id: String(event.sender.id),\n      customer_name: 'Messenger Customer',\n      message_text: text,\n      external_message_id: String(event.message?.mid || '')\n    }\n  }];\n}\n\nreturn [];"
-      }
-    },
-    {
-      "id": "a1000000-0009-4000-8000-000000000009",
-      "name": "Get Tenant & Upsert Conversation",
-      "type": "n8n-nodes-base.postgres",
-      "typeVersion": 2.5,
-      "position": [
-        1280,
-        340
-      ],
-      "parameters": {
-        "operation": "executeQuery",
-        "query": "WITH matched_org AS (\n  SELECT\n    id AS organization_id,\n    name AS organization_name,\n    \"systemPrompt\" AS system_prompt,\n    \"autonomyMode\" AS autonomy_mode,\n    \"telegramBotToken\" AS telegram_bot_token,\n    \"messengerPageToken\" AS messenger_page_token\n  FROM public.organizations\n  WHERE id = $1\n     OR slug = $1\n     OR \"messengerPageId\" = $1\n  LIMIT 1\n),\nupserted_customer AS (\n  INSERT INTO public.customers (\"organizationId\", channel, \"externalId\", name, \"lastSeenAt\", \"updatedAt\")\n  SELECT organization_id, $2::\"Channel\", $3, $4, NOW(), NOW()\n  FROM matched_org\n  ON CONFLICT (\"organizationId\", channel, \"externalId\")\n  DO UPDATE SET\n    name = COALESCE(NULLIF(EXCLUDED.name, 'Messenger Customer'), public.customers.name),\n    \"lastSeenAt\" = NOW(),\n    \"updatedAt\" = NOW()\n  RETURNING id AS customer_id, metadata AS customer_profile\n),\nupserted_conv AS (\n  INSERT INTO public.conversations (\"organizationId\", \"customerId\", channel, \"channelThreadId\", status, \"lastMessageAt\", \"updatedAt\")\n  SELECT o.organization_id, cust.customer_id, $2::\"Channel\", $3, 'ACTIVE'::\"ConversationStatus\", NOW(), NOW()\n  FROM matched_org o\n  CROSS JOIN upserted_customer cust\n  ON CONFLICT (\"organizationId\", channel, \"channelThreadId\")\n  DO UPDATE SET\n    \"customerId\" = EXCLUDED.\"customerId\",\n    \"lastMessageAt\" = NOW(),\n    \"updatedAt\" = NOW()\n  RETURNING id AS conversation_id, \"aiPaused\" AS ai_paused\n)\nSELECT\n  o.organization_id,\n  o.organization_name,\n  o.system_prompt,\n  o.autonomy_mode,\n  o.telegram_bot_token,\n  o.messenger_page_token,\n  cust.customer_id,\n  c.conversation_id,\n  c.ai_paused,\n  COALESCE(l.status::text, 'NEW') AS pipeline_stage,\n  COALESCE(l.\"leadScore\", 0) AS intent_score,\n  COALESCE(l.sentiment, 'neutral') AS sentiment,\n  COALESCE(cust.customer_profile, '{}'::jsonb) AS customer_profile\nFROM matched_org o\nCROSS JOIN upserted_customer cust\nCROSS JOIN upserted_conv c\nLEFT JOIN public.leads l ON l.\"conversationId\" = c.conversation_id;",
-        "options": {
-          "queryReplacement": "={{ [$('Normalize Inbound Payload').item.json.org_lookup_key, $('Normalize Inbound Payload').item.json.channel, $('Normalize Inbound Payload').item.json.external_user_id, $('Normalize Inbound Payload').item.json.customer_name] }}"
-        }
-      },
-      "credentials": {
-        "postgres": {
-          "id": "kIqnimgU6oN5qAnX",
-          "name": "Postgres (Read/Write)"
         }
       }
     },
@@ -259,13 +135,13 @@
       ],
       "parameters": {
         "promptType": "define",
-        "text": "=Customer Name: {{ $('Normalize Inbound Payload').item.json.customer_name }}\nChannel: {{ $('Normalize Inbound Payload').item.json.channel }}\nCurrent Pipeline Stage: {{ $('Get Tenant & Upsert Conversation').item.json.pipeline_stage || 'NEW' }}\nCustomer Profile: {{ JSON.stringify($('Get Tenant & Upsert Conversation').item.json.customer_profile || {}) }}\nLatest Customer Message:\n{{ $('Normalize Inbound Payload').item.json.message_text }}",
+        "text": "=Customer Name: {{ $('Normalize Inbound Payload').item.json.sender_name }}\nChannel: {{ $('Normalize Inbound Payload').item.json.channel }}\nCurrent Pipeline Stage: {{ $('Get Tenant & Upsert Conversation').item.json.pipeline_stage || 'NEW' }}\nCustomer Profile: {{ JSON.stringify($('Get Tenant & Upsert Conversation').item.json.customer_profile || {}) }}\nLatest Customer Message:\n{{ $('Normalize Inbound Payload').item.json.message_text }}",
         "hasOutputParser": true,
         "messages": {
           "messageValues": [
             {
               "type": "SystemMessagePromptTemplate",
-              "message": "You are LeadFlow AI's Lead Qualification & Triage Engine. Analyze the customer's latest message and context. Classify sentiment, identify primary intent, score buying intent from 0 to 100, and choose the best CRM pipeline_stage using exact uppercase values (NEW, QUALIFYING, QUALIFIED, NEGOTIATING, CONVERTED, LOST). Set needs_human to true ONLY if the customer explicitly asks for a human/manager, expresses strong anger or a complaint/refund dispute, or requests a custom high-ticket/wholesale deal that requires owner approval. Return strict JSON matching the schema."
+              "message": "=You are LeadFlow AI's Lead Qualification & Triage Engine for {{ $('Get Tenant & Upsert Conversation').item.json.organization_name }} (Business Type: {{ $('Get Tenant & Upsert Conversation').item.json.business_type || 'ECOMMERCE' }}). Analyze the customer's latest message and context. Classify sentiment, identify primary intent, score buying intent from 0 to 100, and choose the best CRM pipeline_stage using exact uppercase values (NEW, QUALIFYING, QUALIFIED, NEGOTIATING, CONVERTED, LOST).\n\nTenant Escalation Rules (set needs_human=true ONLY when triggered):\n{{ $('Get Tenant & Upsert Conversation').item.json.escalation_rules || 'Escalate damaged orders, refund demands, angry complaints, or explicit requests for a human/manager.' }}\n\nReturn strict JSON matching the schema."
             }
           ]
         }
@@ -377,7 +253,7 @@
         "promptType": "define",
         "text": "={{ $('Normalize Inbound Payload').item.json.message_text }}",
         "options": {
-          "systemMessage": "={{ ($('Get Tenant & Upsert Conversation').item.json.system_prompt || 'You are an autonomous AI sales assistant for this business.') + '\\n\\nSTRICT RULES:\\n- Always search business_knowledge_base before answering questions about products, pricing, availability, shipping, or policies.\\n- Reply concisely and naturally in the exact language the customer used (English or Egyptian Arabic).\\n- Never invent prices, discounts, or policies that are not in the knowledge base.\\n- Current lead context: Stage=' + $('Lead Intelligence Chain').item.json.output.pipeline_stage + ', Intent Score=' + $('Lead Intelligence Chain').item.json.output.intent_score + '/100, Sentiment=' + $('Lead Intelligence Chain').item.json.output.sentiment + '.' }}"
+          "systemMessage": "={{ 'You are LeadFlow AI\\'s autonomous assistant for ' + ($('Get Tenant & Upsert Conversation').item.json.organization_name || 'this business') + '.\\nBusiness Type: ' + ($('Get Tenant & Upsert Conversation').item.json.business_type || 'ECOMMERCE') + '\\nTenant Instructions: ' + ($('Get Tenant & Upsert Conversation').item.json.system_prompt || 'Be warm, concise, and helpful.') + '\\nEnabled Tools: ' + JSON.stringify($('Get Tenant & Upsert Conversation').item.json.enabled_tools || ['search_kb']) + '\\n\\nSTRICT GROUNDING & TOOL RULES:\\n- Always search business_knowledge_base when enabled before answering questions about products, services, pricing, availability, hours, or policies.\\n- Reply concisely and naturally in the exact language the customer used (English or Egyptian Arabic).\\n- ONLY invoke Execute Business Action with a tool_name that is explicitly present in Enabled Tools above. Never call a disabled tool.\\n- Before calling create_order_draft, ensure the customer confirmed item_name, shipping_city, and phone (plus quantity/size/total_amount if known). Before calling book_appointment, first check_available_slots and ensure patient_name, phone, service, and slot are confirmed.\\n- Never fabricate prices, discounts, policies, order references, booking confirmations, or available slots not returned by your tools.\\n- Current lead context: Stage=' + $('Lead Intelligence Chain').item.json.output.pipeline_stage + ', Intent Score=' + $('Lead Intelligence Chain').item.json.output.intent_score + '/100, Sentiment=' + $('Lead Intelligence Chain').item.json.output.sentiment + '.' }}"
         }
       }
     },
@@ -566,13 +442,210 @@
       }
     },
     {
+      "id": "a1000000-0025-4000-8000-000000000025",
+      "name": "Send Telegram Reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        3980,
+        60
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://api.telegram.org/bot' + $('Get Tenant & Upsert Conversation').item.json.telegram_bot_token + '/sendMessage' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"chat_id\": \"{{ $('Normalize Inbound Payload').item.json.external_user_id }}\",\n  \"text\": {{ JSON.stringify($('Inbound Sales Agent').item.json.output) }}\n}",
+        "options": {}
+      }
+    },
+    {
+      "id": "a1000000-0027-4000-8000-000000000027",
+      "name": "WhatsApp Inbound Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        140,
+        520
+      ],
+      "webhookId": "b1000000-0027-4000-8000-000000000027",
+      "parameters": {
+        "multipleMethods": true,
+        "httpMethod": [
+          "GET",
+          "POST"
+        ],
+        "path": "inbound-whatsapp",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "a1000000-0028-4000-8000-000000000028",
+      "name": "Instagram Inbound Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        140,
+        720
+      ],
+      "webhookId": "b1000000-0028-4000-8000-000000000028",
+      "parameters": {
+        "multipleMethods": true,
+        "httpMethod": [
+          "GET",
+          "POST"
+        ],
+        "path": "inbound-instagram",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "a1000000-0029-4000-8000-000000000029",
+      "name": "Lookup Meta Verify Token",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        440,
+        300
+      ],
+      "alwaysOutputData": true,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  EXISTS (\n    SELECT 1\n    FROM public.organizations o\n    WHERE ($2 <> '' AND (o.id = $2 OR o.slug = $2) AND o.\"metaVerifyToken\" = $1)\n       OR ($2 = '' AND o.\"metaVerifyToken\" = $1)\n  ) AS db_token_matched,\n  $3::text AS hub_mode,\n  $1::text AS hub_verify_token,\n  $4::text AS hub_challenge;",
+        "options": {
+          "queryReplacement": "={{ [String($json.query?.['hub.verify_token'] || ''), String($json.query?.organization_id || $json.query?.tenant_id || ''), String($json.query?.['hub.mode'] || ''), String($json.query?.['hub.challenge'] || '')] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "kIqnimgU6oN5qAnX",
+          "name": "Postgres (Read/Write)"
+        }
+      }
+    },
+    {
+      "id": "a1000000-0003-4000-8000-000000000003",
+      "name": "Verify Meta Token",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-meta-mode",
+              "leftValue": "={{ $('Lookup Meta Verify Token').item.json.hub_mode }}",
+              "rightValue": "subscribe",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            },
+            {
+              "id": "cond-meta-verify-token",
+              "leftValue": "={{ $('Lookup Meta Verify Token').item.json.hub_verify_token !== '' && (Boolean($('Lookup Meta Verify Token').item.json.db_token_matched) || $('Lookup Meta Verify Token').item.json.hub_verify_token === ((typeof $env !== 'undefined' && $env.META_VERIFY_TOKEN) ? $env.META_VERIFY_TOKEN : 'leadflow_meta_verify_token')) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a1000000-0007-4000-8000-000000000007",
+      "name": "Filter Valid Meta Event",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        720,
+        580
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-valid-meta-customer-text",
+              "leftValue": "={{ (() => {\n  const body = $json.body || {};\n  const obj = String(body.object || '').toLowerCase();\n  if (obj === 'page' || obj === 'instagram') {\n    const ev = body.entry?.[0]?.messaging?.[0];\n    if (!ev || !ev.message) return false;\n    if (ev.message.is_echo === true || ev.message.is_deleted === true || ev.message.is_unsupported === true) return false;\n    return typeof ev.message.text === 'string' && ev.message.text.trim().length > 0;\n  }\n  if (obj === 'whatsapp_business_account') {\n    const val = body.entry?.[0]?.changes?.[0]?.value;\n    if (!val || !Array.isArray(val.messages) || val.messages.length === 0) return false;\n    const msg = val.messages[0];\n    if (msg?.type !== 'text') return false;\n    return typeof msg.text?.body === 'string' && msg.text.body.trim().length > 0;\n  }\n  return false;\n})() }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a1000000-0008-4000-8000-000000000008",
+      "name": "Normalize Inbound Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1020,
+        340
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const body = $json.body || {};\nconst query = $json.query || {};\nconst explicitOrgId = query.organization_id || query.tenant_id || null;\n\n// 1. Telegram\nif (body.message && body.message.chat) {\n  const text = String(body.message.text || '').trim();\n  if (!text) return [];\n  const firstName = body.message.from?.first_name || '';\n  const lastName = body.message.from?.last_name || '';\n  const senderName = `${firstName} ${lastName}`.trim() || body.message.from?.username || 'Telegram User';\n  return [{\n    json: {\n      channel: 'TELEGRAM',\n      external_user_id: String(body.message.chat.id),\n      external_message_id: String(body.message.message_id || ''),\n      sender_name: senderName,\n      customer_name: senderName,\n      message_text: text,\n      channel_asset_id: null,\n      organization_id: explicitOrgId\n    }\n  }];\n}\n\nconst obj = String(body.object || '').toLowerCase();\n\n// 2. Facebook Messenger (object === 'page')\nif (obj === 'page' && body.entry?.[0]?.messaging?.[0]) {\n  const entry = body.entry[0];\n  const event = entry.messaging[0];\n  if (event.message?.is_echo === true) return [];\n  const text = String(event.message?.text || '').trim();\n  if (!text) return [];\n  return [{\n    json: {\n      channel: 'MESSENGER',\n      external_user_id: String(event.sender?.id || ''),\n      external_message_id: String(event.message?.mid || ''),\n      sender_name: 'Messenger User',\n      customer_name: 'Messenger User',\n      message_text: text,\n      channel_asset_id: entry.id ? String(entry.id) : (event.recipient?.id ? String(event.recipient.id) : null),\n      organization_id: explicitOrgId\n    }\n  }];\n}\n\n// 3. Instagram DMs (object === 'instagram')\nif (obj === 'instagram' && body.entry?.[0]?.messaging?.[0]) {\n  const entry = body.entry[0];\n  const event = entry.messaging[0];\n  if (event.message?.is_echo === true || event.message?.is_deleted === true || event.message?.is_unsupported === true) return [];\n  const text = String(event.message?.text || '').trim();\n  if (!text) return [];\n  return [{\n    json: {\n      channel: 'INSTAGRAM',\n      external_user_id: String(event.sender?.id || ''),\n      external_message_id: String(event.message?.mid || ''),\n      sender_name: 'Instagram User',\n      customer_name: 'Instagram User',\n      message_text: text,\n      channel_asset_id: entry.id ? String(entry.id) : (event.recipient?.id ? String(event.recipient.id) : null),\n      organization_id: explicitOrgId\n    }\n  }];\n}\n\n// 4. WhatsApp Cloud API (object === 'whatsapp_business_account')\nif (obj === 'whatsapp_business_account') {\n  const val = body.entry?.[0]?.changes?.[0]?.value;\n  if (!val || !Array.isArray(val.messages) || val.messages.length === 0) return [];\n  const msg = val.messages[0];\n  if (msg?.type !== 'text') return [];\n  const text = String(msg.text?.body || '').trim();\n  if (!text) return [];\n  const senderName = String(val.contacts?.[0]?.profile?.name || '').trim() || 'WhatsApp User';\n  return [{\n    json: {\n      channel: 'WHATSAPP',\n      external_user_id: String(msg.from || '').replace(/^\\+/, ''),\n      external_message_id: String(msg.id || ''),\n      sender_name: senderName,\n      customer_name: senderName,\n      message_text: text,\n      channel_asset_id: val.metadata?.phone_number_id ? String(val.metadata.phone_number_id) : null,\n      organization_id: explicitOrgId\n    }\n  }];\n}\n\nreturn [];"
+      }
+    },
+    {
+      "id": "a1000000-0009-4000-8000-000000000009",
+      "name": "Get Tenant & Upsert Conversation",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1280,
+        340
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH matched_org AS (\n  SELECT\n    id AS organization_id,\n    name AS organization_name,\n    COALESCE(NULLIF(\"businessType\", ''), 'ECOMMERCE') AS business_type,\n    \"systemPrompt\" AS system_prompt,\n    \"escalationRules\" AS escalation_rules,\n    COALESCE(\"enabledTools\", '[\"search_kb\"]'::jsonb) AS enabled_tools,\n    \"autonomyMode\" AS autonomy_mode,\n    \"telegramBotToken\" AS telegram_bot_token,\n    COALESCE(\"facebookPageId\", \"messengerPageId\") AS facebook_page_id,\n    COALESCE(\"facebookPageAccessToken\", \"messengerPageToken\") AS facebook_page_access_token,\n    \"whatsappPhoneNumberId\" AS whatsapp_phone_number_id,\n    \"whatsappAccessToken\" AS whatsapp_access_token,\n    \"instagramAccountId\" AS instagram_account_id,\n    \"instagramAccessToken\" AS instagram_access_token,\n    COALESCE(NULLIF(\"instagramApiHost\", ''), 'graph.facebook.com') AS instagram_api_host\n  FROM public.organizations\n  WHERE ($1 <> '' AND (id = $1 OR slug = $1))\n     OR ($1 = '' AND $2 = 'MESSENGER' AND $5 <> '' AND (\"facebookPageId\" = $5 OR \"messengerPageId\" = $5))\n     OR ($1 = '' AND $2 = 'WHATSAPP' AND $5 <> '' AND \"whatsappPhoneNumberId\" = $5)\n     OR ($1 = '' AND $2 = 'INSTAGRAM' AND $5 <> '' AND \"instagramAccountId\" = $5)\n     OR ($1 = '' AND $2 = 'TELEGRAM' AND slug = 'default-tenant')\n  ORDER BY CASE WHEN $1 <> '' AND (id = $1 OR slug = $1) THEN 0 ELSE 1 END\n  LIMIT 1\n),\nupserted_customer AS (\n  INSERT INTO public.customers (\"organizationId\", channel, \"externalId\", name, phone, \"lastSeenAt\", \"updatedAt\")\n  SELECT\n    organization_id,\n    $2::\"Channel\",\n    $3,\n    $4,\n    CASE WHEN $2 = 'WHATSAPP' THEN $3 ELSE NULL END,\n    NOW(),\n    NOW()\n  FROM matched_org\n  ON CONFLICT (\"organizationId\", channel, \"externalId\")\n  DO UPDATE SET\n    name = CASE\n      WHEN EXCLUDED.name IN ('Messenger User', 'Instagram User', 'WhatsApp User', 'Telegram User', 'Messenger Customer')\n      THEN public.customers.name\n      ELSE COALESCE(NULLIF(EXCLUDED.name, ''), public.customers.name)\n    END,\n    phone = CASE WHEN $2 = 'WHATSAPP' THEN COALESCE(public.customers.phone, $3) ELSE public.customers.phone END,\n    \"lastSeenAt\" = NOW(),\n    \"updatedAt\" = NOW()\n  RETURNING id AS customer_id, metadata AS customer_profile\n),\nupserted_conv AS (\n  INSERT INTO public.conversations (\"organizationId\", \"customerId\", channel, \"channelThreadId\", status, \"lastMessageAt\", \"updatedAt\")\n  SELECT o.organization_id, cust.customer_id, $2::\"Channel\", $3, 'ACTIVE'::\"ConversationStatus\", NOW(), NOW()\n  FROM matched_org o\n  CROSS JOIN upserted_customer cust\n  ON CONFLICT (\"organizationId\", channel, \"channelThreadId\")\n  DO UPDATE SET\n    \"customerId\" = EXCLUDED.\"customerId\",\n    \"lastMessageAt\" = NOW(),\n    \"updatedAt\" = NOW()\n  RETURNING id AS conversation_id, \"aiPaused\" AS ai_paused\n)\nSELECT\n  o.organization_id,\n  o.organization_name,\n  o.business_type,\n  o.system_prompt,\n  o.escalation_rules,\n  o.enabled_tools,\n  o.autonomy_mode,\n  o.telegram_bot_token,\n  o.facebook_page_id,\n  o.facebook_page_access_token,\n  o.whatsapp_phone_number_id,\n  o.whatsapp_access_token,\n  o.instagram_account_id,\n  o.instagram_access_token,\n  o.instagram_api_host,\n  cust.customer_id,\n  c.conversation_id,\n  c.ai_paused,\n  COALESCE(l.status::text, 'NEW') AS pipeline_stage,\n  COALESCE(l.\"leadScore\", 0) AS intent_score,\n  COALESCE(l.sentiment, 'neutral') AS sentiment,\n  COALESCE(cust.customer_profile, '{}'::jsonb) AS customer_profile\nFROM matched_org o\nCROSS JOIN upserted_customer cust\nCROSS JOIN upserted_conv c\nLEFT JOIN public.leads l ON l.\"conversationId\" = c.conversation_id;",
+        "options": {
+          "queryReplacement": "={{ [String($('Normalize Inbound Payload').item.json.organization_id || ''), $('Normalize Inbound Payload').item.json.channel, $('Normalize Inbound Payload').item.json.external_user_id, $('Normalize Inbound Payload').item.json.sender_name, String($('Normalize Inbound Payload').item.json.channel_asset_id || '')] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "kIqnimgU6oN5qAnX",
+          "name": "Postgres (Read/Write)"
+        }
+      }
+    },
+    {
       "id": "a1000000-0024-4000-8000-000000000024",
       "name": "Route By Channel",
       "type": "n8n-nodes-base.switch",
       "typeVersion": 3.2,
       "position": [
         3680,
-        200
+        220
       ],
       "parameters": {
         "rules": {
@@ -588,7 +661,7 @@
                 "conditions": [
                   {
                     "id": "rule-channel-telegram",
-                    "leftValue": "={{ $('Normalize Inbound Payload').item.json.channel_lower }}",
+                    "leftValue": "={{ String($('Normalize Inbound Payload').item.json.channel || '').toLowerCase() }}",
                     "rightValue": "telegram",
                     "operator": {
                       "type": "string",
@@ -613,7 +686,7 @@
                 "conditions": [
                   {
                     "id": "rule-channel-messenger",
-                    "leftValue": "={{ $('Normalize Inbound Payload').item.json.channel_lower }}",
+                    "leftValue": "={{ String($('Normalize Inbound Payload').item.json.channel || '').toLowerCase() }}",
                     "rightValue": "messenger",
                     "operator": {
                       "type": "string",
@@ -626,28 +699,63 @@
               },
               "renameOutput": true,
               "outputKey": "Messenger"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "rule-channel-whatsapp",
+                    "leftValue": "={{ String($('Normalize Inbound Payload').item.json.channel || '').toLowerCase() }}",
+                    "rightValue": "whatsapp",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "WhatsApp"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "rule-channel-instagram",
+                    "leftValue": "={{ String($('Normalize Inbound Payload').item.json.channel || '').toLowerCase() }}",
+                    "rightValue": "instagram",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Instagram"
             }
           ]
         },
-        "options": {}
-      }
-    },
-    {
-      "id": "a1000000-0025-4000-8000-000000000025",
-      "name": "Send Telegram Reply",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.3,
-      "position": [
-        3980,
-        100
-      ],
-      "parameters": {
-        "method": "POST",
-        "url": "={{ 'https://api.telegram.org/bot' + $('Get Tenant & Upsert Conversation').item.json.telegram_bot_token + '/sendMessage' }}",
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={\n  \"chat_id\": \"{{ $('Normalize Inbound Payload').item.json.external_user_id }}\",\n  \"text\": {{ JSON.stringify($('Inbound Sales Agent').item.json.output) }}\n}",
-        "options": {}
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "Unsupported"
+        }
       }
     },
     {
@@ -657,24 +765,139 @@
       "typeVersion": 4.3,
       "position": [
         3980,
-        300
+        220
       ],
       "parameters": {
         "method": "POST",
-        "url": "https://graph.facebook.com/v21.0/me/messages",
-        "sendQuery": true,
-        "queryParameters": {
+        "url": "={{ 'https://graph.facebook.com/v26.0/' + $('Get Tenant & Upsert Conversation').item.json.facebook_page_id + '/messages' }}",
+        "sendHeaders": true,
+        "headerParameters": {
           "parameters": [
             {
-              "name": "access_token",
-              "value": "={{ $('Get Tenant & Upsert Conversation').item.json.messenger_page_token }}"
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $('Get Tenant & Upsert Conversation').item.json.facebook_page_access_token }}"
             }
           ]
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={\n  \"recipient\": {\n    \"id\": \"{{ $('Normalize Inbound Payload').item.json.external_user_id }}\"\n  },\n  \"message\": {\n    \"text\": {{ JSON.stringify($('Inbound Sales Agent').item.json.output) }}\n  }\n}",
+        "jsonBody": "={{ ({ recipient: { id: String($('Normalize Inbound Payload').item.json.external_user_id) }, messaging_type: 'RESPONSE', message: { text: String($('Inbound Sales Agent').item.json.output || '') } }) }}",
         "options": {}
+      }
+    },
+    {
+      "id": "a1000000-0030-4000-8000-000000000030",
+      "name": "Send WhatsApp Reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        3980,
+        380
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://graph.facebook.com/v26.0/' + $('Get Tenant & Upsert Conversation').item.json.whatsapp_phone_number_id + '/messages' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $('Get Tenant & Upsert Conversation').item.json.whatsapp_access_token }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ ({ messaging_product: 'whatsapp', recipient_type: 'individual', to: String($('Normalize Inbound Payload').item.json.external_user_id), type: 'text', text: { body: String($('Inbound Sales Agent').item.json.output || '') } }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "a1000000-0031-4000-8000-000000000031",
+      "name": "Send Instagram Reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        3980,
+        540
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://' + ($('Get Tenant & Upsert Conversation').item.json.instagram_api_host || 'graph.facebook.com') + '/v26.0/' + $('Get Tenant & Upsert Conversation').item.json.instagram_account_id + '/messages' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + ($('Get Tenant & Upsert Conversation').item.json.instagram_access_token || $('Get Tenant & Upsert Conversation').item.json.facebook_page_access_token) }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ ({ recipient: { id: String($('Normalize Inbound Payload').item.json.external_user_id) }, message: { text: String($('Inbound Sales Agent').item.json.output || '') } }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "a1000000-0032-4000-8000-000000000032",
+      "name": "Execute Business Action",
+      "type": "n8n-nodes-base.httpRequestTool",
+      "typeVersion": 4.3,
+      "position": [
+        3160,
+        580
+      ],
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Execute a business action via the tenant Tool Gateway. ONLY pass a tool_name listed in your Enabled Tools array: lookup_products (search catalog/pricing items with {\"query\": \"...\"}), create_order_draft (create E-commerce order once customer confirmed {\"item_name\", \"size\", \"quantity\", \"total_amount\", \"shipping_city\", \"phone\"}), check_available_slots (check clinic appointment times with {\"date\": \"YYYY-MM-DD\", \"service\": \"...\"}), or book_appointment (book clinic visit once patient confirmed {\"patient_name\", \"phone\", \"service\", \"slot\"}). Do NOT invoke any tool not listed in Enabled Tools.",
+        "method": "POST",
+        "url": "={{ ((typeof $env !== 'undefined' && $env.EXPRESS_API_URL) ? $env.EXPRESS_API_URL : 'https://lead-flow-ai-hxvt.vercel.app').replace(/\\/$/, '') + '/api/tools/execute' }}",
+        "authentication": "none",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-leadflow-secret",
+              "value": "={{ (typeof $env !== 'undefined' && $env.LEADFLOW_WEBHOOK_SECRET) ? $env.LEADFLOW_WEBHOOK_SECRET : 'leadflow_dev_secret' }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "organization_id",
+              "value": "={{ $('Get Tenant & Upsert Conversation').item.json.organization_id }}"
+            },
+            {
+              "name": "conversation_id",
+              "value": "={{ $('Get Tenant & Upsert Conversation').item.json.conversation_id }}"
+            },
+            {
+              "name": "customer_id",
+              "value": "={{ $('Get Tenant & Upsert Conversation').item.json.customer_id }}"
+            },
+            {
+              "name": "tool_name",
+              "value": "={{ $fromAI('tool_name', 'Exact enabled action tool name: lookup_products, create_order_draft, check_available_slots, or book_appointment', 'string') }}"
+            },
+            {
+              "name": "arguments",
+              "value": "={{ $fromAI('arguments', 'Valid JSON string of action arguments, e.g. {\"query\":\"hoodie\"} for lookup_products, {\"item_name\":\"...\",\"size\":\"L\",\"quantity\":1,\"total_amount\":1320,\"shipping_city\":\"Cairo\",\"phone\":\"010...\"} for create_order_draft, {\"date\":\"2026-12-05\",\"service\":\"Dental Checkup\"} for check_available_slots, or {\"patient_name\":\"...\",\"phone\":\"010...\",\"service\":\"Dental Checkup\",\"slot\":\"2026-12-05 03:00 PM\"} for book_appointment', 'string', '{}') }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
       }
     }
   ],
@@ -694,7 +917,7 @@
       "main": [
         [
           {
-            "node": "Verify Meta Token",
+            "node": "Lookup Meta Verify Token",
             "type": "main",
             "index": 0
           }
@@ -702,6 +925,53 @@
         [
           {
             "node": "Acknowledge Meta 200",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WhatsApp Inbound Webhook": {
+      "main": [
+        [
+          {
+            "node": "Lookup Meta Verify Token",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Acknowledge Meta 200",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Instagram Inbound Webhook": {
+      "main": [
+        [
+          {
+            "node": "Lookup Meta Verify Token",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Acknowledge Meta 200",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lookup Meta Verify Token": {
+      "main": [
+        [
+          {
+            "node": "Verify Meta Token",
             "type": "main",
             "index": 0
           }
@@ -730,14 +1000,14 @@
       "main": [
         [
           {
-            "node": "Filter Valid Messenger Text",
+            "node": "Filter Valid Meta Event",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Filter Valid Messenger Text": {
+    "Filter Valid Meta Event": {
       "main": [
         [
           {
@@ -745,7 +1015,8 @@
             "type": "main",
             "index": 0
           }
-        ]
+        ],
+        []
       ]
     },
     "Normalize Inbound Payload": {
@@ -935,6 +1206,32 @@
             "type": "main",
             "index": 0
           }
+        ],
+        [
+          {
+            "node": "Send WhatsApp Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Instagram Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Execute Business Action": {
+      "ai_tool": [
+        [
+          {
+            "node": "Inbound Sales Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
         ]
       ]
     }
@@ -942,7 +1239,7 @@
   "settings": {
     "executionOrder": "v1",
     "callerPolicy": "workflowsFromSameOwner",
-    "availableInMCP": true
+    "availableInMCP": false
   },
   "tags": [],
   "meta": null

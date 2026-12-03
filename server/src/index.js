@@ -36,7 +36,7 @@ const corsOptions = {
         return callback(new Error(`Origin ${origin} not allowed by CORS`));
     },
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'x-organization-id'],
     credentials: true,
     optionsSuccessStatus: 204,
 };
@@ -73,6 +73,10 @@ app.use('/api/dashboards', dashboardRoutes);
 const aiRoutes = require('./routes/ai');
 app.use('/api/v1/ai', aiRoutes);
 
+// Tool Gateway Routes (authenticated strictly via x-leadflow-secret)
+const toolsRoutes = require('./routes/tools');
+app.use('/api/tools', toolsRoutes);
+
 // LeadFlow AI Routes
 const leadflowRoutes = require('./routes/leadflow');
 app.use('/api/leadflow', leadflowRoutes);
@@ -90,6 +94,7 @@ app.get('/api', (req, res) => {
             health: '/api/health',
             auth: '/api/auth/*',
             leadflow: '/api/leadflow/*',
+            tools: '/api/tools/*',
             ai: '/api/v1/ai/*'
         }
     });

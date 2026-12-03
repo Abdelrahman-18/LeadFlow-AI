@@ -2,7 +2,7 @@
   "id": "0L6ERdfwxy20z8fM",
   "name": "WF2 - Automated Follow-Up Engine",
   "active": true,
-  "versionId": "dac3a25e-e5a1-41e9-a583-515056ea3922",
+  "versionId": "e7c8021d-d1c9-4cfa-bb97-fb4e50ce2417",
   "nodes": [
     {
       "id": "b2000000-0001-4000-8000-000000000001",
@@ -36,7 +36,7 @@
       "alwaysOutputData": false,
       "parameters": {
         "operation": "executeQuery",
-        "query": "SELECT\n  o.id AS organization_id,\n  o.name AS organization_name,\n  o.\"systemPrompt\" AS system_prompt,\n  o.\"autonomyMode\" AS autonomy_mode,\n  o.\"telegramBotToken\" AS telegram_bot_token,\n  o.\"messengerPageToken\" AS messenger_page_token,\n  c.id AS conversation_id,\n  LOWER(c.channel::text) AS channel,\n  c.\"channelThreadId\" AS external_user_id,\n  COALESCE(cust.name, 'Customer') AS customer_name,\n  l.status::text AS pipeline_stage,\n  COALESCE(l.\"leadScore\", 0) AS intent_score,\n  l.sentiment,\n  l.intent AS primary_intent,\n  COALESCE(c.\"followupCount\", 0) AS followup_count,\n  hist.recent_history\nFROM public.conversations c\nJOIN public.organizations o ON o.id = c.\"organizationId\"\nJOIN public.customers cust ON cust.id = c.\"customerId\"\nJOIN public.leads l ON l.\"conversationId\" = c.id\nJOIN LATERAL (\n  SELECT m.sender, m.\"createdAt\"\n  FROM public.messages m\n  WHERE m.\"conversationId\" = c.id\n    AND m.status IN ('RECEIVED'::\"MessageStatus\", 'SENT'::\"MessageStatus\")\n  ORDER BY m.\"createdAt\" DESC\n  LIMIT 1\n) last_msg ON true\nJOIN LATERAL (\n  SELECT STRING_AGG(\n    UPPER(m.sender::text) || ': ' || m.content,\n    E'\\n' ORDER BY m.\"createdAt\" ASC\n  ) AS recent_history\n  FROM (\n    SELECT sender, content, \"createdAt\"\n    FROM public.messages\n    WHERE \"conversationId\" = c.id\n      AND status IN ('RECEIVED'::\"MessageStatus\", 'SENT'::\"MessageStatus\")\n    ORDER BY \"createdAt\" DESC\n    LIMIT 6\n  ) m\n) hist ON true\nWHERE c.\"aiPaused\" = false\n  AND l.status IN ('QUALIFYING'::\"LeadStatus\", 'QUALIFIED'::\"LeadStatus\", 'NEGOTIATING'::\"LeadStatus\")\n  AND COALESCE(l.\"leadScore\", 0) >= 40\n  AND last_msg.sender IN ('AI'::\"MessageSender\", 'HUMAN'::\"MessageSender\")\n  AND c.\"lastMessageAt\" < NOW() - (COALESCE(o.\"followupDelayHours\", 24) || ' hours')::interval\n  AND COALESCE(c.\"followupCount\", 0) < COALESCE(o.\"maxFollowups\", 3)\n  AND (\n    c.\"lastFollowupAt\" IS NULL\n    OR c.\"lastFollowupAt\" < NOW() - (COALESCE(o.\"followupDelayHours\", 24) || ' hours')::interval\n  )\n  AND NOT EXISTS (\n    SELECT 1\n    FROM public.messages pm\n    WHERE pm.\"conversationId\" = c.id\n      AND pm.status = 'PENDING_APPROVAL'::\"MessageStatus\"\n  )\nORDER BY COALESCE(l.\"leadScore\", 0) DESC, c.\"lastMessageAt\" ASC\nLIMIT 25;",
+        "query": "SELECT\n  o.id AS organization_id,\n  o.name AS organization_name,\n  o.\"systemPrompt\" AS system_prompt,\n  o.\"autonomyMode\" AS autonomy_mode,\n  o.\"telegramBotToken\" AS telegram_bot_token,\n  COALESCE(o.\"facebookPageId\", o.\"messengerPageId\") AS facebook_page_id,\n  COALESCE(o.\"facebookPageAccessToken\", o.\"messengerPageToken\") AS facebook_page_access_token,\n  o.\"whatsappPhoneNumberId\" AS whatsapp_phone_number_id,\n  o.\"whatsappAccessToken\" AS whatsapp_access_token,\n  o.\"whatsappFollowupTemplate\" AS whatsapp_followup_template,\n  o.\"instagramAccountId\" AS instagram_account_id,\n  o.\"instagramAccessToken\" AS instagram_access_token,\n  COALESCE(NULLIF(o.\"instagramApiHost\", ''), 'graph.facebook.com') AS instagram_api_host,\n  c.id AS conversation_id,\n  LOWER(c.channel::text) AS channel,\n  c.\"channelThreadId\" AS external_user_id,\n  COALESCE(cust.name, 'Customer') AS customer_name,\n  l.status::text AS pipeline_stage,\n  COALESCE(l.\"leadScore\", 0) AS intent_score,\n  l.sentiment,\n  l.intent AS primary_intent,\n  COALESCE(c.\"followupCount\", 0) AS followup_count,\n  ROUND((EXTRACT(EPOCH FROM (NOW() - COALESCE(last_cust_msg.\"createdAt\", c.\"lastMessageAt\"))) / 3600.0)::numeric, 2) AS hours_since_customer_msg,\n  (\n    c.channel IN ('MESSENGER'::\"Channel\", 'WHATSAPP'::\"Channel\", 'INSTAGRAM'::\"Channel\")\n    AND EXTRACT(EPOCH FROM (NOW() - COALESCE(last_cust_msg.\"createdAt\", c.\"lastMessageAt\"))) / 3600.0 >= 24\n  ) AS outside_meta_24h_window,\n  (\n    c.channel = 'WHATSAPP'::\"Channel\"\n    AND EXTRACT(EPOCH FROM (NOW() - COALESCE(last_cust_msg.\"createdAt\", c.\"lastMessageAt\"))) / 3600.0 >= 24\n    AND COALESCE(NULLIF(TRIM(o.\"whatsappFollowupTemplate\"), ''), '') <> ''\n  ) AS use_whatsapp_template,\n  (\n    c.channel = 'TELEGRAM'::\"Channel\"\n    OR EXTRACT(EPOCH FROM (NOW() - COALESCE(last_cust_msg.\"createdAt\", c.\"lastMessageAt\"))) / 3600.0 < 24\n    OR (\n      c.channel = 'WHATSAPP'::\"Channel\"\n      AND COALESCE(NULLIF(TRIM(o.\"whatsappFollowupTemplate\"), ''), '') <> ''\n    )\n  ) AS can_auto_send_channel,\n  hist.recent_history\nFROM public.conversations c\nJOIN public.organizations o ON o.id = c.\"organizationId\"\nJOIN public.customers cust ON cust.id = c.\"customerId\"\nJOIN public.leads l ON l.\"conversationId\" = c.id\nJOIN LATERAL (\n  SELECT m.sender, m.\"createdAt\"\n  FROM public.messages m\n  WHERE m.\"conversationId\" = c.id\n    AND m.status IN ('RECEIVED'::\"MessageStatus\", 'SENT'::\"MessageStatus\")\n  ORDER BY m.\"createdAt\" DESC\n  LIMIT 1\n) last_msg ON true\nLEFT JOIN LATERAL (\n  SELECT cm.\"createdAt\"\n  FROM public.messages cm\n  WHERE cm.\"conversationId\" = c.id\n    AND cm.sender = 'CUSTOMER'::\"MessageSender\"\n  ORDER BY cm.\"createdAt\" DESC\n  LIMIT 1\n) last_cust_msg ON true\nJOIN LATERAL (\n  SELECT STRING_AGG(\n    UPPER(m.sender::text) || ': ' || m.content,\n    E'\\n' ORDER BY m.\"createdAt\" ASC\n  ) AS recent_history\n  FROM (\n    SELECT sender, content, \"createdAt\"\n    FROM public.messages\n    WHERE \"conversationId\" = c.id\n      AND status IN ('RECEIVED'::\"MessageStatus\", 'SENT'::\"MessageStatus\")\n    ORDER BY \"createdAt\" DESC\n    LIMIT 6\n  ) m\n) hist ON true\nWHERE c.\"aiPaused\" = false\n  AND l.status IN ('QUALIFYING'::\"LeadStatus\", 'QUALIFIED'::\"LeadStatus\", 'NEGOTIATING'::\"LeadStatus\")\n  AND COALESCE(l.\"leadScore\", 0) >= 40\n  AND last_msg.sender IN ('AI'::\"MessageSender\", 'HUMAN'::\"MessageSender\")\n  AND COALESCE(c.\"followupCount\", 0) < COALESCE(o.\"maxFollowups\", 3)\n  AND NOT EXISTS (\n    SELECT 1\n    FROM public.messages pm\n    WHERE pm.\"conversationId\" = c.id\n      AND pm.status = 'PENDING_APPROVAL'::\"MessageStatus\"\n  )\n  AND (\n    -- Telegram: standard followupDelayHours window (eligible past 24h)\n    (\n      c.channel = 'TELEGRAM'::\"Channel\"\n      AND c.\"lastMessageAt\" < NOW() - (COALESCE(o.\"followupDelayHours\", 24) || ' hours')::interval\n      AND (\n        c.\"lastFollowupAt\" IS NULL\n        OR c.\"lastFollowupAt\" < NOW() - (COALESCE(o.\"followupDelayHours\", 24) || ' hours')::interval\n      )\n    )\n    OR\n    -- Meta channels inside safe 18-23.5h window before 24h free-form cutoff\n    (\n      c.channel IN ('MESSENGER'::\"Channel\", 'WHATSAPP'::\"Channel\", 'INSTAGRAM'::\"Channel\")\n      AND EXTRACT(EPOCH FROM (NOW() - COALESCE(last_cust_msg.\"createdAt\", c.\"lastMessageAt\"))) / 3600.0 BETWEEN 18 AND 23.5\n      AND c.\"lastMessageAt\" < NOW() - INTERVAL '18 hours'\n      AND (\n        c.\"lastFollowupAt\" IS NULL\n        OR c.\"lastFollowupAt\" < NOW() - INTERVAL '18 hours'\n      )\n    )\n    OR\n    -- Meta channels past 24h: either WhatsApp template send or save once as PENDING_APPROVAL draft\n    (\n      c.channel IN ('MESSENGER'::\"Channel\", 'WHATSAPP'::\"Channel\", 'INSTAGRAM'::\"Channel\")\n      AND EXTRACT(EPOCH FROM (NOW() - COALESCE(last_cust_msg.\"createdAt\", c.\"lastMessageAt\"))) / 3600.0 >= 24\n      AND c.\"lastMessageAt\" < NOW() - (COALESCE(o.\"followupDelayHours\", 24) || ' hours')::interval\n      AND (\n        c.\"lastFollowupAt\" IS NULL\n        OR c.\"lastFollowupAt\" < NOW() - (COALESCE(o.\"followupDelayHours\", 24) || ' hours')::interval\n      )\n    )\n  )\nORDER BY COALESCE(l.\"leadScore\", 0) DESC, c.\"lastMessageAt\" ASC\nLIMIT 25;",
         "options": {}
       },
       "credentials": {
@@ -71,7 +71,7 @@
       ],
       "parameters": {
         "promptType": "define",
-        "text": "=Business Name: {{ $json.organization_name }}\nBusiness Voice / Instructions: {{ $json.system_prompt || 'Friendly, concise sales assistant.' }}\nCustomer Name: {{ $json.customer_name }}\nPipeline Stage: {{ $json.pipeline_stage }}\nIntent Score: {{ $json.intent_score }}/100\nPrimary Intent: {{ $json.primary_intent || 'general inquiry' }}\nFollow-Up Attempt Number: {{ $json.followup_count + 1 }}\n\nRecent Conversation History (oldest to newest):\n{{ $json.recent_history }}\n\nWrite the next follow-up message to re-engage this customer.",
+        "text": "=Business Name: {{ $('Loop Over Leads').item.json.organization_name }}\nBusiness Voice / Instructions: {{ $('Loop Over Leads').item.json.system_prompt || 'Friendly, concise sales assistant.' }}\nCustomer Name: {{ $('Loop Over Leads').item.json.customer_name }}\nChannel: {{ $('Loop Over Leads').item.json.channel }}\nPipeline Stage: {{ $('Loop Over Leads').item.json.pipeline_stage }}\nIntent Score: {{ $('Loop Over Leads').item.json.intent_score }}/100\nPrimary Intent: {{ $('Loop Over Leads').item.json.primary_intent || 'general inquiry' }}\nFollow-Up Attempt Number: {{ $('Loop Over Leads').item.json.followup_count + 1 }}\n\nRecent Conversation History (oldest to newest):\n{{ $('Loop Over Leads').item.json.recent_history }}\n\nWrite the next follow-up message to re-engage this customer.",
         "messages": {
           "messageValues": [
             {
@@ -131,6 +131,15 @@
                 "operation": "equals",
                 "name": "filter.operator.equals"
               }
+            },
+            {
+              "id": "cond-wf2-meta-window-guardrail",
+              "leftValue": "={{ Boolean($('Loop Over Leads').item.json.can_auto_send_channel) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
             }
           ],
           "combinator": "and"
@@ -145,7 +154,7 @@
       "typeVersion": 2.5,
       "position": [
         1620,
-        480
+        520
       ],
       "parameters": {
         "operation": "executeQuery",
@@ -163,7 +172,7 @@
     },
     {
       "id": "b2000000-0008-4000-8000-000000000008",
-      "name": "Route Follow-Up Channel",
+      "name": "Route By Channel",
       "type": "n8n-nodes-base.switch",
       "typeVersion": 3.2,
       "position": [
@@ -184,7 +193,7 @@
                 "conditions": [
                   {
                     "id": "rule-wf2-telegram",
-                    "leftValue": "={{ $('Loop Over Leads').item.json.channel }}",
+                    "leftValue": "={{ String($('Loop Over Leads').item.json.channel || '').toLowerCase() }}",
                     "rightValue": "telegram",
                     "operator": {
                       "type": "string",
@@ -209,7 +218,7 @@
                 "conditions": [
                   {
                     "id": "rule-wf2-messenger",
-                    "leftValue": "={{ $('Loop Over Leads').item.json.channel }}",
+                    "leftValue": "={{ String($('Loop Over Leads').item.json.channel || '').toLowerCase() }}",
                     "rightValue": "messenger",
                     "operator": {
                       "type": "string",
@@ -222,10 +231,63 @@
               },
               "renameOutput": true,
               "outputKey": "Messenger"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "rule-wf2-whatsapp",
+                    "leftValue": "={{ String($('Loop Over Leads').item.json.channel || '').toLowerCase() }}",
+                    "rightValue": "whatsapp",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "WhatsApp"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "rule-wf2-instagram",
+                    "leftValue": "={{ String($('Loop Over Leads').item.json.channel || '').toLowerCase() }}",
+                    "rightValue": "instagram",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Instagram"
             }
           ]
         },
-        "options": {}
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "Unsupported"
+        }
       }
     },
     {
@@ -234,8 +296,8 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.3,
       "position": [
-        1920,
-        80
+        1940,
+        40
       ],
       "onError": "continueErrorOutput",
       "parameters": {
@@ -243,7 +305,7 @@
         "url": "={{ 'https://api.telegram.org/bot' + $('Loop Over Leads').item.json.telegram_bot_token + '/sendMessage' }}",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={\n  \"chat_id\": \"{{ $('Loop Over Leads').item.json.external_user_id }}\",\n  \"text\": {{ JSON.stringify(($('Follow-Up Copywriter Chain').item.json.text || $('Follow-Up Copywriter Chain').item.json.output || '').trim()) }}\n}",
+        "jsonBody": "={{ JSON.stringify({ chat_id: String($('Loop Over Leads').item.json.external_user_id), text: ($('Follow-Up Copywriter Chain').item.json.text || $('Follow-Up Copywriter Chain').item.json.output || '').trim() }) }}",
         "options": {}
       }
     },
@@ -253,25 +315,81 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.3,
       "position": [
-        1920,
-        280
+        1940,
+        180
       ],
       "onError": "continueErrorOutput",
       "parameters": {
         "method": "POST",
-        "url": "https://graph.facebook.com/v21.0/me/messages",
-        "sendQuery": true,
-        "queryParameters": {
+        "url": "={{ 'https://graph.facebook.com/v26.0/' + $('Loop Over Leads').item.json.facebook_page_id + '/messages' }}",
+        "sendHeaders": true,
+        "headerParameters": {
           "parameters": [
             {
-              "name": "access_token",
-              "value": "={{ $('Loop Over Leads').item.json.messenger_page_token }}"
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $('Loop Over Leads').item.json.facebook_page_access_token }}"
             }
           ]
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={\n  \"recipient\": {\n    \"id\": \"{{ $('Loop Over Leads').item.json.external_user_id }}\"\n  },\n  \"message\": {\n    \"text\": {{ JSON.stringify(($('Follow-Up Copywriter Chain').item.json.text || $('Follow-Up Copywriter Chain').item.json.output || '').trim()) }}\n  }\n}",
+        "jsonBody": "={{ JSON.stringify({ recipient: { id: String($('Loop Over Leads').item.json.external_user_id) }, messaging_type: 'RESPONSE', message: { text: ($('Follow-Up Copywriter Chain').item.json.text || $('Follow-Up Copywriter Chain').item.json.output || '').trim() } }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "b2000000-0012-4000-8000-000000000012",
+      "name": "Send WhatsApp Follow-Up",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        1940,
+        320
+      ],
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://graph.facebook.com/v26.0/' + $('Loop Over Leads').item.json.whatsapp_phone_number_id + '/messages' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $('Loop Over Leads').item.json.whatsapp_access_token }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify(\n  Boolean($('Loop Over Leads').item.json.use_whatsapp_template)\n    ? {\n        messaging_product: 'whatsapp',\n        recipient_type: 'individual',\n        to: String($('Loop Over Leads').item.json.external_user_id),\n        type: 'template',\n        template: {\n          name: String($('Loop Over Leads').item.json.whatsapp_followup_template),\n          language: { code: 'en' }\n        }\n      }\n    : {\n        messaging_product: 'whatsapp',\n        recipient_type: 'individual',\n        to: String($('Loop Over Leads').item.json.external_user_id),\n        type: 'text',\n        text: {\n          body: ($('Follow-Up Copywriter Chain').item.json.text || $('Follow-Up Copywriter Chain').item.json.output || '').trim()\n        }\n      }\n) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "b2000000-0013-4000-8000-000000000013",
+      "name": "Send Instagram Follow-Up",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        1940,
+        460
+      ],
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://' + ($('Loop Over Leads').item.json.instagram_api_host || 'graph.facebook.com') + '/v26.0/' + $('Loop Over Leads').item.json.instagram_account_id + '/messages' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + ($('Loop Over Leads').item.json.instagram_access_token || $('Loop Over Leads').item.json.facebook_page_access_token) }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ recipient: { id: String($('Loop Over Leads').item.json.external_user_id) }, message: { text: ($('Follow-Up Copywriter Chain').item.json.text || $('Follow-Up Copywriter Chain').item.json.output || '').trim() } }) }}",
         "options": {}
       }
     },
@@ -281,14 +399,14 @@
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.5,
       "position": [
-        2240,
-        180
+        2280,
+        220
       ],
       "parameters": {
         "operation": "executeQuery",
-        "query": "WITH inserted_msg AS (\n  INSERT INTO public.messages (\"conversationId\", sender, content, \"contentType\", status, \"externalMessageId\")\n  VALUES ($1, 'AI'::\"MessageSender\", $2, 'text', 'SENT'::\"MessageStatus\", NULLIF($3, ''))\n  RETURNING id AS message_id\n),\nupdated_conv AS (\n  UPDATE public.conversations\n  SET\n    \"followupCount\" = COALESCE(\"followupCount\", 0) + 1,\n    \"lastFollowupAt\" = NOW(),\n    \"lastMessageAt\" = NOW(),\n    \"updatedAt\" = NOW()\n  WHERE id = $1\n  RETURNING id\n)\nSELECT message_id FROM inserted_msg;",
+        "query": "WITH inserted_msg AS (\n  INSERT INTO public.messages (\"conversationId\", sender, content, \"contentType\", status, \"externalMessageId\")\n  VALUES ($1, 'AI'::\"MessageSender\", $2, $4, 'SENT'::\"MessageStatus\", NULLIF($3, ''))\n  RETURNING id AS message_id\n),\nupdated_conv AS (\n  UPDATE public.conversations\n  SET\n    \"followupCount\" = COALESCE(\"followupCount\", 0) + 1,\n    \"lastFollowupAt\" = NOW(),\n    \"lastMessageAt\" = NOW(),\n    \"updatedAt\" = NOW()\n  WHERE id = $1\n  RETURNING id\n)\nSELECT message_id FROM inserted_msg;",
         "options": {
-          "queryReplacement": "={{ [\n  $('Loop Over Leads').item.json.conversation_id,\n  ($('Follow-Up Copywriter Chain').item.json.text || $('Follow-Up Copywriter Chain').item.json.output || '').trim(),\n  String($json.result?.message_id || $json.message_id || '')\n] }}"
+          "queryReplacement": "={{ [\n  $('Loop Over Leads').item.json.conversation_id,\n  Boolean($('Loop Over Leads').item.json.use_whatsapp_template)\n    ? '[Template: ' + $('Loop Over Leads').item.json.whatsapp_followup_template + '] ' + ($('Follow-Up Copywriter Chain').item.json.text || $('Follow-Up Copywriter Chain').item.json.output || '').trim()\n    : ($('Follow-Up Copywriter Chain').item.json.text || $('Follow-Up Copywriter Chain').item.json.output || '').trim(),\n  String($json.result?.message_id || $json.message_id || $json.messages?.[0]?.id || ''),\n  Boolean($('Loop Over Leads').item.json.use_whatsapp_template) ? 'template' : 'text'\n] }}"
         }
       },
       "credentials": {
@@ -360,7 +478,7 @@
       "main": [
         [
           {
-            "node": "Route Follow-Up Channel",
+            "node": "Route By Channel",
             "type": "main",
             "index": 0
           }
@@ -385,7 +503,7 @@
         ]
       ]
     },
-    "Route Follow-Up Channel": {
+    "Route By Channel": {
       "main": [
         [
           {
@@ -397,6 +515,27 @@
         [
           {
             "node": "Send Messenger Follow-Up",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send WhatsApp Follow-Up",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Instagram Follow-Up",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Loop Over Leads",
             "type": "main",
             "index": 0
           }
@@ -439,6 +578,42 @@
         ]
       ]
     },
+    "Send WhatsApp Follow-Up": {
+      "main": [
+        [
+          {
+            "node": "Log Sent Follow-Up & Increment Count",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Loop Over Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Instagram Follow-Up": {
+      "main": [
+        [
+          {
+            "node": "Log Sent Follow-Up & Increment Count",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Loop Over Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
     "Log Sent Follow-Up & Increment Count": {
       "main": [
         [
@@ -454,7 +629,7 @@
   "settings": {
     "executionOrder": "v1",
     "callerPolicy": "workflowsFromSameOwner",
-    "availableInMCP": true
+    "availableInMCP": false
   },
   "tags": [],
   "meta": null

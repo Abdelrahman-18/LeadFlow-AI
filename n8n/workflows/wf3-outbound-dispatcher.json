@@ -2,7 +2,7 @@
   "id": "rEMMyVqXAjdpoUGo",
   "name": "WF3 - Outbound Message Dispatcher",
   "active": true,
-  "versionId": "5dce4590-9c0a-4e7f-a7a1-528c59a42dc6",
+  "versionId": "99156c89-15c4-48bd-acee-c0c55b6a89c5",
   "nodes": [
     {
       "id": "c3000000-0001-4000-8000-000000000001",
@@ -41,8 +41,8 @@
           "conditions": [
             {
               "id": "cond-wf3-secret",
-              "leftValue": "={{ $json.headers['x-leadflow-secret'] }}",
-              "rightValue": "={{ $env.LEADFLOW_WEBHOOK_SECRET || 'leadflow_dev_secret' }}",
+              "leftValue": "={{ $('Outbound Dispatch Webhook').item.json.headers['x-leadflow-secret'] }}",
+              "rightValue": "={{ (typeof $env !== 'undefined' && $env.LEADFLOW_WEBHOOK_SECRET) ? $env.LEADFLOW_WEBHOOK_SECRET : 'leadflow_dev_secret' }}",
               "operator": {
                 "type": "string",
                 "operation": "equals",
@@ -84,7 +84,7 @@
       "alwaysOutputData": true,
       "parameters": {
         "operation": "executeQuery",
-        "query": "SELECT\n  o.id AS organization_id,\n  o.\"telegramBotToken\" AS telegram_bot_token,\n  o.\"messengerPageToken\" AS messenger_page_token,\n  c.id AS conversation_id,\n  LOWER(c.channel::text) AS channel,\n  c.\"channelThreadId\" AS external_user_id,\n  m.id AS existing_message_id,\n  m.content AS existing_content,\n  m.status::text AS existing_status\nFROM public.organizations o\nJOIN public.conversations c ON c.\"organizationId\" = o.id\nLEFT JOIN public.messages m\n  ON m.id = NULLIF($3, '')\n AND m.\"conversationId\" = c.id\nWHERE o.id = $1\n  AND c.id = $2\nLIMIT 1;",
+        "query": "SELECT\n  o.id AS organization_id,\n  o.\"telegramBotToken\" AS telegram_bot_token,\n  COALESCE(o.\"facebookPageId\", o.\"messengerPageId\") AS facebook_page_id,\n  COALESCE(o.\"facebookPageAccessToken\", o.\"messengerPageToken\") AS facebook_page_access_token,\n  o.\"whatsappPhoneNumberId\" AS whatsapp_phone_number_id,\n  o.\"whatsappAccessToken\" AS whatsapp_access_token,\n  o.\"instagramAccountId\" AS instagram_account_id,\n  o.\"instagramAccessToken\" AS instagram_access_token,\n  COALESCE(NULLIF(o.\"instagramApiHost\", ''), 'graph.facebook.com') AS instagram_api_host,\n  c.id AS conversation_id,\n  LOWER(c.channel::text) AS channel,\n  c.\"channelThreadId\" AS external_user_id,\n  m.id AS existing_message_id,\n  m.content AS existing_content,\n  m.status::text AS existing_status,\n  last_cust.last_customer_msg_at,\n  CASE\n    WHEN last_cust.last_customer_msg_at IS NOT NULL\n    THEN EXTRACT(EPOCH FROM (NOW() - last_cust.last_customer_msg_at)) / 3600.0\n    ELSE NULL\n  END AS hours_since_customer_msg\nFROM public.organizations o\nJOIN public.conversations c ON c.\"organizationId\" = o.id\nLEFT JOIN public.messages m\n  ON m.id = NULLIF($3, '')\n AND m.\"conversationId\" = c.id\nLEFT JOIN LATERAL (\n  SELECT cm.\"createdAt\" AS last_customer_msg_at\n  FROM public.messages cm\n  WHERE cm.\"conversationId\" = c.id\n    AND cm.sender = 'CUSTOMER'::\"MessageSender\"\n  ORDER BY cm.\"createdAt\" DESC\n  LIMIT 1\n) last_cust ON true\nWHERE (o.id = $1 OR o.slug = $1)\n  AND c.id = $2\nLIMIT 1;",
         "options": {
           "queryReplacement": "={{ [\n  $('Outbound Dispatch Webhook').item.json.body.organization_id || $('Outbound Dispatch Webhook').item.json.body.tenant_id || '',\n  $('Outbound Dispatch Webhook').item.json.body.conversation_id || '',\n  $('Outbound Dispatch Webhook').item.json.body.message_id || ''\n] }}"
         }
@@ -107,7 +107,7 @@
       ],
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "const req = $('Outbound Dispatch Webhook').item.json.body || {};\nconst ctx = $json || {};\nconst action = req.action;\n\nif (!ctx.conversation_id || !ctx.organization_id) {\n  return [{ json: { is_valid: false, status_code: 404, error_message: 'Organization or conversation not found' } }];\n}\n\nif (action !== 'manual_reply' && action !== 'approve_draft') {\n  return [{ json: { is_valid: false, status_code: 400, error_message: 'Invalid action. Use manual_reply or approve_draft.' } }];\n}\n\nif (action === 'approve_draft') {\n  if (!ctx.existing_message_id) {\n    return [{ json: { is_valid: false, status_code: 404, error_message: 'Draft message not found for this conversation' } }];\n  }\n  if (ctx.existing_status === 'SENT') {\n    return [{ json: { is_valid: false, status_code: 409, error_message: 'Draft message has already been sent' } }];\n  }\n}\n\nconst finalContent = ((req.content !== undefined && req.content !== null ? String(req.content) : '') || ctx.existing_content || '').trim();\nif (!finalContent) {\n  return [{ json: { is_valid: false, status_code: 400, error_message: 'Message content cannot be empty' } }];\n}\n\nif (ctx.channel === 'telegram' && !ctx.telegram_bot_token) {\n  return [{ json: { is_valid: false, status_code: 400, error_message: 'Organization Telegram bot token is not configured' } }];\n}\nif (ctx.channel === 'messenger' && !ctx.messenger_page_token) {\n  return [{ json: { is_valid: false, status_code: 400, error_message: 'Organization Messenger page token is not configured' } }];\n}\n\nreturn [{\n  json: {\n    is_valid: true,\n    action,\n    organization_id: ctx.organization_id,\n    conversation_id: ctx.conversation_id,\n    existing_message_id: ctx.existing_message_id || null,\n    channel: ctx.channel,\n    external_user_id: String(ctx.external_user_id),\n    message_text: finalContent,\n    telegram_bot_token: ctx.telegram_bot_token,\n    messenger_page_token: ctx.messenger_page_token,\n    should_pause_ai: req.pause_ai !== undefined ? Boolean(req.pause_ai) : (action === 'manual_reply'),\n    is_followup: Boolean(req.is_followup)\n  }\n}];"
+        "jsCode": "const req = $('Outbound Dispatch Webhook').item.json.body || {};\nconst ctx = $('Load Dispatch Context').item.json || {};\nconst action = req.action;\n\nif (!ctx.conversation_id || !ctx.organization_id) {\n  return [{ json: { is_valid: false, status_code: 404, error_message: 'Organization or conversation not found' } }];\n}\n\nif (action !== 'manual_reply' && action !== 'approve_draft') {\n  return [{ json: { is_valid: false, status_code: 400, error_message: 'Invalid action. Use manual_reply or approve_draft.' } }];\n}\n\nif (action === 'approve_draft') {\n  if (!ctx.existing_message_id) {\n    return [{ json: { is_valid: false, status_code: 404, error_message: 'Draft message not found for this conversation' } }];\n  }\n  if (ctx.existing_status === 'SENT') {\n    return [{ json: { is_valid: false, status_code: 409, error_message: 'Draft message has already been sent' } }];\n  }\n}\n\nconst finalContent = ((req.content !== undefined && req.content !== null ? String(req.content) : '') || ctx.existing_content || '').trim();\nif (!finalContent) {\n  return [{ json: { is_valid: false, status_code: 400, error_message: 'Message content cannot be empty' } }];\n}\n\nconst channel = String(ctx.channel || '').trim().toLowerCase();\nconst externalUserId = String(ctx.external_user_id || '');\n\nif (channel === 'telegram') {\n  if (!ctx.telegram_bot_token) {\n    return [{ json: { is_valid: false, status_code: 400, error_message: 'Organization Telegram bot token is not configured' } }];\n  }\n} else if (channel === 'messenger') {\n  if (!ctx.facebook_page_id || !ctx.facebook_page_access_token) {\n    return [{ json: { is_valid: false, status_code: 400, error_message: 'Organization Facebook Page ID or Access Token is not configured' } }];\n  }\n} else if (channel === 'whatsapp') {\n  if (!ctx.whatsapp_phone_number_id || !ctx.whatsapp_access_token) {\n    return [{ json: { is_valid: false, status_code: 400, error_message: 'Organization WhatsApp Phone Number ID or Access Token is not configured' } }];\n  }\n} else if (channel === 'instagram') {\n  if (!ctx.instagram_account_id || !(ctx.instagram_access_token || ctx.facebook_page_access_token)) {\n    return [{ json: { is_valid: false, status_code: 400, error_message: 'Organization Instagram Account ID or Access Token is not configured' } }];\n  }\n} else {\n  return [{ json: { is_valid: false, status_code: 400, error_message: 'Unsupported channel: ' + channel } }];\n}\n\n// Messenger 24h vs 24h-7d HUMAN_AGENT window check (never retired tags)\nconst hoursSinceCustomer =\n  ctx.hours_since_customer_msg !== null && ctx.hours_since_customer_msg !== undefined\n    ? Number(ctx.hours_since_customer_msg)\n    : 0;\n\nlet messengerPayload = {\n  recipient: { id: externalUserId },\n  messaging_type: 'RESPONSE',\n  message: { text: finalContent },\n};\n\nif (channel === 'messenger' && action === 'manual_reply') {\n  if (hoursSinceCustomer >= 24 && hoursSinceCustomer <= 168) {\n    messengerPayload = {\n      recipient: { id: externalUserId },\n      messaging_type: 'MESSAGE_TAG',\n      tag: 'HUMAN_AGENT',\n      message: { text: finalContent },\n    };\n  } else if (hoursSinceCustomer > 168) {\n    return [{\n      json: {\n        is_valid: false,\n        status_code: 400,\n        error_message: 'Messenger 7-day HUMAN_AGENT reply window has expired since the customer last messaged',\n      },\n    }];\n  }\n}\n\nreturn [{\n  json: {\n    is_valid: true,\n    action,\n    organization_id: ctx.organization_id,\n    conversation_id: ctx.conversation_id,\n    existing_message_id: ctx.existing_message_id || null,\n    channel,\n    external_user_id: externalUserId,\n    message_text: finalContent,\n    telegram_bot_token: ctx.telegram_bot_token || null,\n    facebook_page_id: ctx.facebook_page_id || null,\n    facebook_page_access_token: ctx.facebook_page_access_token || null,\n    whatsapp_phone_number_id: ctx.whatsapp_phone_number_id || null,\n    whatsapp_access_token: ctx.whatsapp_access_token || null,\n    instagram_account_id: ctx.instagram_account_id || null,\n    instagram_access_token: ctx.instagram_access_token || ctx.facebook_page_access_token || null,\n    instagram_api_host: ctx.instagram_api_host || 'graph.facebook.com',\n    hours_since_customer_msg: hoursSinceCustomer,\n    messenger_payload: messengerPayload,\n    should_pause_ai: req.pause_ai !== undefined ? Boolean(req.pause_ai) : (action === 'manual_reply'),\n    is_followup: Boolean(req.is_followup),\n  },\n}];"
       }
     },
     {
@@ -130,7 +130,7 @@
           "conditions": [
             {
               "id": "cond-wf3-valid",
-              "leftValue": "={{ $json.is_valid }}",
+              "leftValue": "={{ $('Prepare & Validate Dispatch').item.json.is_valid }}",
               "rightValue": true,
               "operator": {
                 "type": "boolean",
@@ -150,19 +150,19 @@
       "typeVersion": 1.1,
       "position": [
         1460,
-        460
+        520
       ],
       "parameters": {
         "respondWith": "json",
-        "responseBody": "={ \"success\": false, \"error\": {{ JSON.stringify($json.error_message) }} }",
+        "responseBody": "={ \"success\": false, \"error\": {{ JSON.stringify($(\"Prepare & Validate Dispatch\").item.json.error_message || \"Invalid dispatch request\") }} }",
         "options": {
-          "responseCode": "={{ $json.status_code || 400 }}"
+          "responseCode": "={{ $('Prepare & Validate Dispatch').item.json.status_code || 400 }}"
         }
       }
     },
     {
       "id": "c3000000-0008-4000-8000-000000000008",
-      "name": "Route Outbound Channel",
+      "name": "Route By Channel",
       "type": "n8n-nodes-base.switch",
       "typeVersion": 3.2,
       "position": [
@@ -183,7 +183,7 @@
                 "conditions": [
                   {
                     "id": "rule-wf3-telegram",
-                    "leftValue": "={{ $json.channel }}",
+                    "leftValue": "={{ String($('Prepare & Validate Dispatch').item.json.channel || '').toLowerCase() }}",
                     "rightValue": "telegram",
                     "operator": {
                       "type": "string",
@@ -208,7 +208,7 @@
                 "conditions": [
                   {
                     "id": "rule-wf3-messenger",
-                    "leftValue": "={{ $json.channel }}",
+                    "leftValue": "={{ String($('Prepare & Validate Dispatch').item.json.channel || '').toLowerCase() }}",
                     "rightValue": "messenger",
                     "operator": {
                       "type": "string",
@@ -221,10 +221,63 @@
               },
               "renameOutput": true,
               "outputKey": "Messenger"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "rule-wf3-whatsapp",
+                    "leftValue": "={{ String($('Prepare & Validate Dispatch').item.json.channel || '').toLowerCase() }}",
+                    "rightValue": "whatsapp",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "WhatsApp"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "rule-wf3-instagram",
+                    "leftValue": "={{ String($('Prepare & Validate Dispatch').item.json.channel || '').toLowerCase() }}",
+                    "rightValue": "instagram",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Instagram"
             }
           ]
         },
-        "options": {}
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "Unsupported"
+        }
       }
     },
     {
@@ -233,16 +286,16 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.3,
       "position": [
-        1760,
-        120
+        1780,
+        60
       ],
       "onError": "continueErrorOutput",
       "parameters": {
         "method": "POST",
-        "url": "={{ 'https://api.telegram.org/bot' + $json.telegram_bot_token + '/sendMessage' }}",
+        "url": "={{ 'https://api.telegram.org/bot' + $('Prepare & Validate Dispatch').item.json.telegram_bot_token + '/sendMessage' }}",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={\n  \"chat_id\": \"{{ $json.external_user_id }}\",\n  \"text\": {{ JSON.stringify($json.message_text) }}\n}",
+        "jsonBody": "={{ JSON.stringify({ chat_id: String($('Prepare & Validate Dispatch').item.json.external_user_id), text: $('Prepare & Validate Dispatch').item.json.message_text }) }}",
         "options": {}
       }
     },
@@ -252,25 +305,81 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.3,
       "position": [
-        1760,
-        320
+        1780,
+        220
       ],
       "onError": "continueErrorOutput",
       "parameters": {
         "method": "POST",
-        "url": "https://graph.facebook.com/v21.0/me/messages",
-        "sendQuery": true,
-        "queryParameters": {
+        "url": "={{ 'https://graph.facebook.com/v26.0/' + $('Prepare & Validate Dispatch').item.json.facebook_page_id + '/messages' }}",
+        "sendHeaders": true,
+        "headerParameters": {
           "parameters": [
             {
-              "name": "access_token",
-              "value": "={{ $json.messenger_page_token }}"
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $('Prepare & Validate Dispatch').item.json.facebook_page_access_token }}"
             }
           ]
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={\n  \"recipient\": {\n    \"id\": \"{{ $json.external_user_id }}\"\n  },\n  \"message\": {\n    \"text\": {{ JSON.stringify($json.message_text) }}\n  }\n}",
+        "jsonBody": "={{ JSON.stringify($('Prepare & Validate Dispatch').item.json.messenger_payload) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "c3000000-0016-4000-8000-000000000016",
+      "name": "Send WhatsApp Message",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        1780,
+        380
+      ],
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://graph.facebook.com/v26.0/' + $('Prepare & Validate Dispatch').item.json.whatsapp_phone_number_id + '/messages' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $('Prepare & Validate Dispatch').item.json.whatsapp_access_token }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: String($('Prepare & Validate Dispatch').item.json.external_user_id), type: 'text', text: { body: $('Prepare & Validate Dispatch').item.json.message_text } }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "c3000000-0017-4000-8000-000000000017",
+      "name": "Send Instagram Message",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        1780,
+        540
+      ],
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://' + ($('Prepare & Validate Dispatch').item.json.instagram_api_host || 'graph.facebook.com') + '/v26.0/' + $('Prepare & Validate Dispatch').item.json.instagram_account_id + '/messages' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + ($('Prepare & Validate Dispatch').item.json.instagram_access_token || $('Prepare & Validate Dispatch').item.json.facebook_page_access_token) }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ recipient: { id: String($('Prepare & Validate Dispatch').item.json.external_user_id) }, message: { text: $('Prepare & Validate Dispatch').item.json.message_text } }) }}",
         "options": {}
       }
     },
@@ -280,8 +389,8 @@
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
       "position": [
-        2080,
-        440
+        2120,
+        500
       ],
       "parameters": {
         "respondWith": "json",
@@ -297,8 +406,8 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        2080,
-        200
+        2120,
+        220
       ],
       "parameters": {
         "conditions": {
@@ -331,14 +440,14 @@
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.5,
       "position": [
-        2360,
-        100
+        2400,
+        120
       ],
       "parameters": {
         "operation": "executeQuery",
         "query": "WITH updated_msg AS (\n  UPDATE public.messages\n  SET\n    content = $2,\n    status = 'SENT'::\"MessageStatus\",\n    \"externalMessageId\" = NULLIF($3, '')\n  WHERE id = $1\n    AND \"conversationId\" = $4\n  RETURNING id AS message_id, \"externalMessageId\" AS external_message_id\n),\nupdated_conv AS (\n  UPDATE public.conversations\n  SET\n    \"lastMessageAt\" = NOW(),\n    \"followupCount\" = CASE WHEN $5::boolean = true THEN COALESCE(\"followupCount\", 0) + 1 ELSE \"followupCount\" END,\n    \"lastFollowupAt\" = CASE WHEN $5::boolean = true THEN NOW() ELSE \"lastFollowupAt\" END,\n    \"updatedAt\" = NOW()\n  WHERE id = $4\n  RETURNING \"aiPaused\" AS ai_paused\n)\nSELECT\n  m.message_id,\n  m.external_message_id,\n  c.ai_paused\nFROM updated_msg m\nCROSS JOIN updated_conv c;",
         "options": {
-          "queryReplacement": "={{ [\n  $('Prepare & Validate Dispatch').item.json.existing_message_id,\n  $('Prepare & Validate Dispatch').item.json.message_text,\n  String($json.result?.message_id || $json.message_id || ''),\n  $('Prepare & Validate Dispatch').item.json.conversation_id,\n  $('Prepare & Validate Dispatch').item.json.is_followup\n] }}"
+          "queryReplacement": "={{ [\n  $('Prepare & Validate Dispatch').item.json.existing_message_id,\n  $('Prepare & Validate Dispatch').item.json.message_text,\n  String($json.result?.message_id || $json.message_id || $json.messages?.[0]?.id || ''),\n  $('Prepare & Validate Dispatch').item.json.conversation_id,\n  $('Prepare & Validate Dispatch').item.json.is_followup\n] }}"
         }
       },
       "credentials": {
@@ -354,14 +463,14 @@
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.5,
       "position": [
-        2360,
-        300
+        2400,
+        320
       ],
       "parameters": {
         "operation": "executeQuery",
         "query": "WITH inserted_msg AS (\n  INSERT INTO public.messages (\"conversationId\", sender, content, \"contentType\", status, \"externalMessageId\")\n  VALUES ($1, 'HUMAN'::\"MessageSender\", $2, 'text', 'SENT'::\"MessageStatus\", NULLIF($3, ''))\n  RETURNING id AS message_id, \"externalMessageId\" AS external_message_id\n),\nupdated_conv AS (\n  UPDATE public.conversations\n  SET\n    \"aiPaused\" = CASE WHEN $4::boolean = true THEN true ELSE \"aiPaused\" END,\n    \"lastMessageAt\" = NOW(),\n    \"updatedAt\" = NOW()\n  WHERE id = $1\n  RETURNING \"aiPaused\" AS ai_paused\n)\nSELECT\n  m.message_id,\n  m.external_message_id,\n  c.ai_paused\nFROM inserted_msg m\nCROSS JOIN updated_conv c;",
         "options": {
-          "queryReplacement": "={{ [\n  $('Prepare & Validate Dispatch').item.json.conversation_id,\n  $('Prepare & Validate Dispatch').item.json.message_text,\n  String($json.result?.message_id || $json.message_id || ''),\n  $('Prepare & Validate Dispatch').item.json.should_pause_ai\n] }}"
+          "queryReplacement": "={{ [\n  $('Prepare & Validate Dispatch').item.json.conversation_id,\n  $('Prepare & Validate Dispatch').item.json.message_text,\n  String($json.result?.message_id || $json.message_id || $json.messages?.[0]?.id || ''),\n  $('Prepare & Validate Dispatch').item.json.should_pause_ai\n] }}"
         }
       },
       "credentials": {
@@ -377,8 +486,8 @@
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
       "position": [
-        2660,
-        200
+        2680,
+        220
       ],
       "parameters": {
         "respondWith": "json",
@@ -445,7 +554,7 @@
       "main": [
         [
           {
-            "node": "Route Outbound Channel",
+            "node": "Route By Channel",
             "type": "main",
             "index": 0
           }
@@ -459,7 +568,7 @@
         ]
       ]
     },
-    "Route Outbound Channel": {
+    "Route By Channel": {
       "main": [
         [
           {
@@ -471,6 +580,27 @@
         [
           {
             "node": "Send Messenger Message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send WhatsApp Message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Instagram Message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Validation Error",
             "type": "main",
             "index": 0
           }
@@ -496,6 +626,42 @@
       ]
     },
     "Send Messenger Message": {
+      "main": [
+        [
+          {
+            "node": "Is Approved Draft?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Channel Delivery Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send WhatsApp Message": {
+      "main": [
+        [
+          {
+            "node": "Is Approved Draft?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Channel Delivery Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Instagram Message": {
       "main": [
         [
           {
@@ -557,7 +723,7 @@
   "settings": {
     "executionOrder": "v1",
     "callerPolicy": "workflowsFromSameOwner",
-    "availableInMCP": true
+    "availableInMCP": false
   },
   "tags": [],
   "meta": null
