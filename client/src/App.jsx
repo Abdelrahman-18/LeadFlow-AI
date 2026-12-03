@@ -119,19 +119,23 @@ function App() {
                             <Route path="/leadflow" element={<HomePage />} />
                             <Route path="/conversations" element={<ConversationsPage />} />
                             <Route path="/opportunities" element={<OpportunitiesPage />} />
-                            <Route path="/analytics" element={<AnalyticsPage />} />
-                            <Route path="/analytics/dashboards" element={<DashboardsPage />} />
-                            <Route path="/knowledge" element={<KnowledgeBasePage />} />
                             <Route path="/approvals" element={<ApprovalsPage />} />
-                            <Route path="/integrations" element={<IntegrationsPage />} />
                             <Route path="/copilots" element={<CopilotsPage />} />
                             <Route path="/documents" element={<DocumentsLibrary />} />
                             <Route path="/report-bot" element={<ReportBotPage />} />
                             <Route path="/reports" element={<ReportsPage />} />
-                            <Route path="/settings" element={<SettingsPage />} />
                             <Route path="/campus" element={<CampusPage />} />
                             <Route path="/docs" element={<DocsPage />} />
                             <Route path="/docs/:slug" element={<DocsViewer />} />
+
+                            {/* Owner / Admin / Super Admin Only Routes */}
+                            <Route element={<ProtectedRoute allowedRoles={['SUPER_ADMIN', 'OWNER', 'ADMIN']} />}>
+                                <Route path="/analytics" element={<AnalyticsPage />} />
+                                <Route path="/analytics/dashboards" element={<DashboardsPage />} />
+                                <Route path="/knowledge" element={<KnowledgeBasePage />} />
+                                <Route path="/integrations" element={<IntegrationsPage />} />
+                                <Route path="/settings" element={<SettingsPage />} />
+                            </Route>
                         </Route>
                     </Route>
 

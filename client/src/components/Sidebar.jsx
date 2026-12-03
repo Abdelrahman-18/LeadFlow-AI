@@ -6,6 +6,11 @@ import LanguageSwitcher from './LanguageSwitcher';
 import leadflowService from '../services/leadflowService';
 import { getActiveOrganizationId, setActiveOrganizationId } from '../utils/organization';
 import {
+    isSuperAdmin,
+    canAccessFeature,
+    getRoleDisplayLabel,
+} from '../utils/permissions';
+import {
     LayoutDashboard, MessageSquare, TrendingUp, Brain,
     BookOpen, CheckSquare, Puzzle, Settings,
     LogOut, Sun, Moon, Search,
@@ -40,8 +45,8 @@ const Sidebar = ({ isSidebarCollapsed: controlledCollapsed, onToggleSidebar, isM
     });
 
     const userData = {
-        name: user?.displayName || user?.name || 'Demo Admin',
-        role: user?.role || 'Admin'
+        name: user?.displayName || user?.name || 'Demo User',
+        role: getRoleDisplayLabel(user?.role)
     };
 
     useEffect(() => {
@@ -66,8 +71,10 @@ const Sidebar = ({ isSidebarCollapsed: controlledCollapsed, onToggleSidebar, isM
         return () => window.removeEventListener('keydown', handleKeyDown);
     }, [isSidebarCollapsed, onToggleSidebar]);
 
+    const canSwitchWorkspaces = isSuperAdmin(user?.role);
+
     useEffect(() => {
-        if (!user || String(user.role || '').toUpperCase() !== 'ADMIN') {
+        if (!user || !canSwitchWorkspaces) {
             setOrganizations([]);
             return;
         }
@@ -90,7 +97,7 @@ const Sidebar = ({ isSidebarCollapsed: controlledCollapsed, onToggleSidebar, isM
         return () => {
             cancelled = true;
         };
-    }, [user?.id, user?.role]);
+    }, [user?.id, canSwitchWorkspaces]);
 
     const activeOrgId = getActiveOrganizationId(user);
     const activeOrg =
@@ -117,19 +124,27 @@ const Sidebar = ({ isSidebarCollapsed: controlledCollapsed, onToggleSidebar, isM
     };
 
     const navItems = [
-        { id: 'dashboard', label: 'Dashboard', path: '/leadflow', icon: LayoutDashboard, keywords: ['home', 'dashboard', 'overview'] },
-        { id: 'conversations', label: 'Conversations', path: '/conversations', icon: MessageSquare, keywords: ['inbox', 'messages', 'chat', 'conversations'] },
-        { id: 'opportunities', label: 'Revenue Opportunities', path: '/opportunities', icon: TrendingUp, keywords: ['revenue', 'opportunities', 'leads', 'pipeline'] },
-        { id: 'analytics', label: 'AI Analytics', path: '/analytics', icon: Brain, keywords: ['analytics', 'ai', 'insights', 'questions'] },
-        { id: 'copilots', label: 'Sales Co-Pilots', path: '/copilots', icon: Bot, keywords: ['copilots', 'coaching', 'sales', 'ai', 'strategy'] },
-        { id: 'knowledge', label: 'Knowledge Base', path: '/knowledge', icon: BookOpen, keywords: ['knowledge', 'faq', 'docs', 'information'] },
-        { id: 'approvals', label: 'Approvals', path: '/approvals', icon: CheckSquare, keywords: ['approvals', 'review', 'pending'] },
-        { id: 'integrations', label: 'Integrations', path: '/integrations', icon: Puzzle, keywords: ['integrations', 'messenger', 'channels'] },
-        { id: 'settings', label: 'Settings', path: '/settings', icon: Settings, keywords: ['settings', 'preferences', 'config'] },
+        { id: 'dashboard', label: 'Dashboard', path: '/leadflow', icon: LayoutDashboard, keywords: ['home', 'dashboard', 'overview'], section: 'Main' },
+        { id: 'conversations', label: 'Conversations', path: '/conversations', icon: MessageSquare, keywords: ['inbox', 'messages', 'chat', 'conversations'], section: 'Main' },
+        { id: 'opportunities', label: 'Revenue Opportunities', path: '/opportunities', icon: TrendingUp, keywords: ['revenue', 'opportunities', 'leads', 'pipeline'], section: 'Revenue' },
+        { id: 'analytics', label: 'AI Analytics', path: '/analytics', icon: Brain, keywords: ['analytics', 'ai', 'insights', 'questions'], section: 'Revenue' },
+        { id: 'copilots', label: 'Sales Co-Pilots', path: '/copilots', icon: Bot, keywords: ['copilots', 'coaching', 'sales', 'ai', 'strategy'], section: 'Revenue' },
+        { id: 'knowledge', label: 'Knowledge Base', path: '/knowledge', icon: BookOpen, keywords: ['knowledge', 'faq', 'docs', 'information'], section: 'Operations' },
+        { id: 'approvals', label: 'Approvals', path: '/approvals', icon: CheckSquare, keywords: ['approvals', 'review', 'pending'], section: 'Operations' },
+        { id: 'integrations', label: 'Integrations', path: '/integrations', icon: Puzzle, keywords: ['integrations', 'messenger', 'channels'], section: 'Operations' },
+        { id: 'settings', label: 'Settings', path: '/settings', icon: Settings, keywords: ['settings', 'preferences', 'config'], section: 'Operations' },
     ];
 
+    const visibleNavItems = navItems.filter((item) =>
+        canAccessFeature(user?.role, item.id)
+    );
+
+    const mainItems = visibleNavItems.filter((item) => item.section === 'Main');
+    const revenueItems = visibleNavItems.filter((item) => item.section === 'Revenue');
+    const operationsItems = visibleNavItems.filter((item) => item.section === 'Operations');
+
     const filteredItems = searchQuery.length > 0
-        ? navItems.filter(item => {
+        ? visibleNavItems.filter(item => {
             const searchLower = searchQuery.toLowerCase();
             const labelMatch = item.label.toLowerCase().includes(searchLower);
             const keywordMatch = item.keywords.some(kw => kw.includes(searchLower));
@@ -190,8 +205,8 @@ const Sidebar = ({ isSidebarCollapsed: controlledCollapsed, onToggleSidebar, isM
                 </button>
             </div>
 
-            {/* Admin Workspace Switcher (hidden if collapsed or <= 1 org) */}
-            {!isSidebarCollapsed && organizations.length > 1 && activeOrg && (
+            {/* Super Admin Workspace Switcher (never rendered for OWNER or SALES_REP) */}
+            {!isSidebarCollapsed && canSwitchWorkspaces && organizations.length > 1 && activeOrg && (
                 <div className="sidebar-workspace-container">
                     <button
                         type="button"
@@ -281,50 +296,56 @@ const Sidebar = ({ isSidebarCollapsed: controlledCollapsed, onToggleSidebar, isM
 
             {/* Navigation */}
             <nav className="sidebar-nav">
-                <div className="nav-section">
-                    {!isSidebarCollapsed && <div className="section-label">Main</div>}
-                    {navItems.slice(0, 2).map(item => (
-                        <button
-                            key={item.id}
-                            className={`nav-item ${isActive(item.path) ? 'active' : ''}`}
-                            onClick={() => handleNavigation(item.path)}
-                            title={item.label}
-                        >
-                            <item.icon size={18} className="nav-icon" />
-                            {!isSidebarCollapsed && <span className="nav-label">{item.label}</span>}
-                        </button>
-                    ))}
-                </div>
+                {mainItems.length > 0 && (
+                    <div className="nav-section">
+                        {!isSidebarCollapsed && <div className="section-label">Main</div>}
+                        {mainItems.map(item => (
+                            <button
+                                key={item.id}
+                                className={`nav-item ${isActive(item.path) ? 'active' : ''}`}
+                                onClick={() => handleNavigation(item.path)}
+                                title={item.label}
+                            >
+                                <item.icon size={18} className="nav-icon" />
+                                {!isSidebarCollapsed && <span className="nav-label">{item.label}</span>}
+                            </button>
+                        ))}
+                    </div>
+                )}
 
-                <div className="nav-section">
-                    {!isSidebarCollapsed && <div className="section-label">Revenue</div>}
-                    {navItems.slice(2, 5).map(item => (
-                        <button
-                            key={item.id}
-                            className={`nav-item ${isActive(item.path) ? 'active' : ''}`}
-                            onClick={() => handleNavigation(item.path)}
-                            title={item.label}
-                        >
-                            <item.icon size={18} className="nav-icon" />
-                            {!isSidebarCollapsed && <span className="nav-label">{item.label}</span>}
-                        </button>
-                    ))}
-                </div>
+                {revenueItems.length > 0 && (
+                    <div className="nav-section">
+                        {!isSidebarCollapsed && <div className="section-label">Revenue</div>}
+                        {revenueItems.map(item => (
+                            <button
+                                key={item.id}
+                                className={`nav-item ${isActive(item.path) ? 'active' : ''}`}
+                                onClick={() => handleNavigation(item.path)}
+                                title={item.label}
+                            >
+                                <item.icon size={18} className="nav-icon" />
+                                {!isSidebarCollapsed && <span className="nav-label">{item.label}</span>}
+                            </button>
+                        ))}
+                    </div>
+                )}
 
-                <div className="nav-section">
-                    {!isSidebarCollapsed && <div className="section-label">Operations</div>}
-                    {navItems.slice(5, 9).map(item => (
-                        <button
-                            key={item.id}
-                            className={`nav-item ${isActive(item.path) ? 'active' : ''}`}
-                            onClick={() => handleNavigation(item.path)}
-                            title={item.label}
-                        >
-                            <item.icon size={18} className="nav-icon" />
-                            {!isSidebarCollapsed && <span className="nav-label">{item.label}</span>}
-                        </button>
-                    ))}
-                </div>
+                {operationsItems.length > 0 && (
+                    <div className="nav-section">
+                        {!isSidebarCollapsed && <div className="section-label">Operations</div>}
+                        {operationsItems.map(item => (
+                            <button
+                                key={item.id}
+                                className={`nav-item ${isActive(item.path) ? 'active' : ''}`}
+                                onClick={() => handleNavigation(item.path)}
+                                title={item.label}
+                            >
+                                <item.icon size={18} className="nav-icon" />
+                                {!isSidebarCollapsed && <span className="nav-label">{item.label}</span>}
+                            </button>
+                        ))}
+                    </div>
+                )}
             </nav>
 
             {/* Footer */}

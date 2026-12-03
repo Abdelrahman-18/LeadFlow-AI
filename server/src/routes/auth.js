@@ -156,7 +156,11 @@ router.get('/me', authMiddleware, async (req, res) => {
 
         const primaryOrg = resolvePrimaryOrganization(user);
         const resolvedOrgId =
-            req.user.organizationId || primaryOrg?.id || user.currentOrganizationId || DEFAULT_ORG_ID;
+            primaryOrg?.id ||
+            user.currentOrganizationId ||
+            req.user.homeOrganizationId ||
+            req.user.organizationId ||
+            DEFAULT_ORG_ID;
 
         return res.json({
             id: user.id,

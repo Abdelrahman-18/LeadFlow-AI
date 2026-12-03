@@ -3,6 +3,7 @@ import { Navigate, Outlet } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import authService from '../services/authService';
 import { isValidStoredJwt } from '../services/api';
+import { normalizeRole } from '../utils/permissions';
 
 const ProtectedRoute = ({ allowedRoles = [] }) => {
     const { isAuthenticated, user: contextUser } = useAuth();
@@ -13,11 +14,12 @@ const ProtectedRoute = ({ allowedRoles = [] }) => {
         return <Navigate to="/login" replace />;
     }
 
-    if (allowedRoles.length > 0 && !allowedRoles.includes(user.role)) {
-        const redirectPath = user.role === 'MANAGER' || user.role === 'ADMIN'
-            ? '/leadflow'
-            : '/collector/tasks';
-        return <Navigate to={redirectPath} replace />;
+    if (allowedRoles.length > 0) {
+        const normalizedAllowed = allowedRoles.map((r) => normalizeRole(r));
+        const userRole = normalizeRole(user.role);
+        if (!normalizedAllowed.includes(userRole)) {
+            return <Navigate to="/" replace />;
+        }
     }
 
     return <Outlet />;

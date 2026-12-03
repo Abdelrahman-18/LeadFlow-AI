@@ -10,12 +10,15 @@ const router = express.Router();
 const { PrismaClient } = require('@prisma/client');
 const prisma = new PrismaClient();
 const n8nService = require('../../services/n8nService');
-const { authMiddleware } = require('../middleware/authMiddleware');
+const { authMiddleware, requireRoles } = require('../middleware/authMiddleware');
 
 // ============================================================================
-// AUTH MIDDLEWARE
+// AUTH & RBAC MIDDLEWARE
 // ============================================================================
 router.use(authMiddleware);
+
+const requireSuperAdmin = requireRoles('SUPER_ADMIN');
+const requireOwnerOrAbove = requireRoles('SUPER_ADMIN', 'OWNER', 'ADMIN');
 
 // Helper to wrap org-scoped queries
 const orgFilter = () => ({ organizationId: req.organizationId });
@@ -524,9 +527,9 @@ router.get('/orders', async (req, res) => {
 });
 
 // ============================================================================
-// KNOWLEDGE BASE
+// KNOWLEDGE BASE (OWNER / ADMIN / SUPER_ADMIN only)
 // ============================================================================
-router.get('/knowledge', async (req, res) => {
+router.get('/knowledge', requireOwnerOrAbove, async (req, res) => {
     try {
         const { category, search } = req.query;
         const where = { organizationId: req.organizationId, isActive: true };
@@ -551,7 +554,7 @@ router.get('/knowledge', async (req, res) => {
     }
 });
 
-router.post('/knowledge', async (req, res) => {
+router.post('/knowledge', requireOwnerOrAbove, async (req, res) => {
     try {
         const { title, content, category, tags } = req.body;
         if (!title || !content || !category) {
@@ -587,7 +590,7 @@ router.post('/knowledge', async (req, res) => {
     }
 });
 
-router.put('/knowledge/:id', async (req, res) => {
+router.put('/knowledge/:id', requireOwnerOrAbove, async (req, res) => {
     try {
         const { title, content, category, tags, isActive } = req.body;
         const result = await prisma.knowledgeItem.updateMany({
@@ -620,7 +623,7 @@ router.put('/knowledge/:id', async (req, res) => {
     }
 });
 
-router.delete('/knowledge/:id', async (req, res) => {
+router.delete('/knowledge/:id', requireOwnerOrAbove, async (req, res) => {
     try {
         const item = await prisma.knowledgeItem.deleteMany({
             where: { id: req.params.id, organizationId: req.organizationId }
@@ -1015,13 +1018,11 @@ function formatOrganizationSettingsResponse(org) {
 }
 
 // ============================================================================
-// ORGANIZATIONS — Admin workspace switcher list
+// ORGANIZATIONS — SUPER_ADMIN workspace switcher list only
 // ============================================================================
-router.get('/organizations', async (req, res) => {
+router.get('/organizations', requireSuperAdmin, async (req, res) => {
     try {
-        const isAdmin = String(req.user?.role || '').toUpperCase() === 'ADMIN';
         const organizations = await prisma.organization.findMany({
-            ...(isAdmin ? {} : { where: { id: req.organizationId } }),
             select: {
                 id: true,
                 name: true,
@@ -1043,9 +1044,9 @@ router.get('/organizations', async (req, res) => {
 });
 
 // ============================================================================
-// SETTINGS — Organization, AI Agent & Omnichannel settings
+// SETTINGS — Organization, AI Agent & Omnichannel settings (OWNER+ only)
 // ============================================================================
-router.get('/settings', async (req, res) => {
+router.get('/settings', requireOwnerOrAbove, async (req, res) => {
     try {
         const org = await prisma.organization.findUnique({
             where: { id: req.organizationId },
@@ -1061,7 +1062,7 @@ router.get('/settings', async (req, res) => {
     }
 });
 
-router.put('/settings', async (req, res) => {
+router.put('/settings', requireOwnerOrAbove, async (req, res) => {
     try {
         const {
             settings,
@@ -1135,7 +1136,7 @@ router.put('/settings', async (req, res) => {
     }
 });
 
-router.put('/settings/channels', async (req, res) => {
+router.put('/settings/channels', requireOwnerOrAbove, async (req, res) => {
     try {
         const body = req.body || {};
         const updateData = {};
@@ -1185,9 +1186,9 @@ router.put('/settings/channels', async (req, res) => {
 });
 
 // ============================================================================
-// AI ANALYTICS — Natural language analytics & strategy via n8n WF5
+// AI ANALYTICS — Natural language analytics & strategy via n8n WF5 (OWNER+ only)
 // ============================================================================
-router.post('/analytics/ask', async (req, res) => {
+router.post('/analytics/ask', requireOwnerOrAbove, async (req, res) => {
     try {
         const query = String(req.body.query ?? req.body.question ?? '').trim();
         if (!query) {

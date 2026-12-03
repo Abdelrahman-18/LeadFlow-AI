@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { getActiveOrganizationId, clearActiveOrganizationId } from '../utils/organization';
+import { ACTIVE_ORG_STORAGE_KEY, clearActiveOrganizationId } from '../utils/organization';
 
 /**
  * Validate that a cached token has a 3-segment JWT structure, is not a placeholder,
@@ -50,9 +50,11 @@ api.interceptors.request.use(
                 clearStoredAuth();
             }
         }
-        const activeOrgId = getActiveOrganizationId();
-        if (activeOrgId) {
-            config.headers['x-organization-id'] = activeOrgId;
+        const activeOrgOverride = String(
+            localStorage.getItem(ACTIVE_ORG_STORAGE_KEY) || ''
+        ).trim();
+        if (activeOrgOverride) {
+            config.headers['x-organization-id'] = activeOrgOverride;
         }
         return config;
     },

@@ -6,6 +6,10 @@ const prisma = new PrismaClient();
 const DEFAULT_ORG_ID =
     process.env.DEFAULT_ORGANIZATION_ID || '28f4d43b-ed80-4f98-bef0-1fe7ca20d10c';
 
+function normalizeRole(role) {
+    return String(role || 'USER').trim().toUpperCase();
+}
+
 /**
  * Verify either an Express-signed JWT (`JWT_SECRET`) or a Supabase Auth JWT (`SUPABASE_JWT_SECRET`).
  */
@@ -32,7 +36,7 @@ async function verifyAuthToken(token) {
             return {
                 id: decoded.id || decoded.sub,
                 email: decoded.email,
-                role: decoded.role || 'USER',
+                role: normalizeRole(decoded.role || 'USER'),
                 displayName: decoded.displayName || decoded.name || decoded.email,
                 organizationId: decoded.organizationId || DEFAULT_ORG_ID,
                 tokenSource: 'express',
@@ -76,7 +80,7 @@ async function verifyAuthToken(token) {
         return {
             id: dbUser?.id || supaDecoded.sub,
             email: dbUser?.email || email,
-            role: dbUser?.role || 'ADMIN',
+            role: normalizeRole(dbUser?.role || 'USER'),
             displayName:
                 dbUser?.displayName ||
                 supaDecoded.user_metadata?.full_name ||
@@ -95,7 +99,9 @@ async function verifyAuthToken(token) {
 }
 
 /**
- * Express authentication middleware enforcing valid Bearer JWTs and setting `req.organizationId`.
+ * Express authentication middleware enforcing valid Bearer JWTs and strict tenant isolation.
+ * Only SUPER_ADMIN may override the active workspace via `x-organization-id`.
+ * OWNER, legacy ADMIN, SALES_REP, and all other roles are strictly locked to their token/DB organizationId.
  */
 async function authMiddleware(req, res, next) {
     try {
@@ -106,11 +112,13 @@ async function authMiddleware(req, res, next) {
 
         const token = authHeader.substring(7).trim();
         const user = await verifyAuthToken(token);
+        const role = normalizeRole(user.role);
+        const homeOrgId = user.organizationId || DEFAULT_ORG_ID;
 
-        let resolvedOrgId = user.organizationId || DEFAULT_ORG_ID;
+        let resolvedOrgId = homeOrgId;
         const requestedOrgId = String(req.headers['x-organization-id'] || '').trim();
 
-        if (requestedOrgId && String(user.role || '').toUpperCase() === 'ADMIN') {
+        if (requestedOrgId && role === 'SUPER_ADMIN') {
             const targetOrg = await prisma.organization.findFirst({
                 where: {
                     OR: [{ id: requestedOrgId }, { slug: requestedOrgId }],
@@ -125,7 +133,12 @@ async function authMiddleware(req, res, next) {
             resolvedOrgId = targetOrg.id;
         }
 
-        req.user = user;
+        req.user = {
+            ...user,
+            role,
+            homeOrganizationId: homeOrgId,
+            organizationId: resolvedOrgId,
+        };
         req.organizationId = resolvedOrgId;
         return next();
     } catch (error) {
@@ -137,8 +150,27 @@ async function authMiddleware(req, res, next) {
     }
 }
 
+/**
+ * Route-level RBAC middleware. Returns 403 Forbidden if authenticated user's role is not allowed.
+ */
+function requireRoles(...allowedRoles) {
+    const allowedSet = new Set(allowedRoles.map((r) => normalizeRole(r)));
+    return (req, res, next) => {
+        const userRole = normalizeRole(req.user?.role);
+        if (!req.user || !allowedSet.has(userRole)) {
+            return res.status(403).json({
+                error: 'Forbidden',
+                message: 'Insufficient permissions for this resource',
+            });
+        }
+        return next();
+    };
+}
+
 module.exports = {
     authMiddleware,
+    requireRoles,
     verifyAuthToken,
     DEFAULT_ORG_ID,
+    normalizeRole,
 };

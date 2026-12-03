@@ -589,6 +589,8 @@ model Approval {
 // ============================================================================
 
 enum UserRole {
+  SUPER_ADMIN
+  OWNER
   ADMIN
   MANAGER
   SALES_REP
