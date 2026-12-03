@@ -1,12 +1,14 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
 import { useAuth } from '../context/AuthContext';
 import leadflowService from '../services/leadflowService';
 import { getActiveOrganizationId } from '../utils/organization';
+import { isSuperAdmin, getRoleDisplayLabel } from '../utils/permissions';
 import {
     User, Mail, Globe, Moon, Sun, Bell, Shield, Key,
-    ArrowLeft, Save, CheckCircle, Bot, Wrench, AlertCircle, Loader2
+    ArrowLeft, Save, CheckCircle, Bot, Wrench, AlertCircle, Loader2,
+    Users, UserPlus, Trash2, X
 } from 'lucide-react';
 
 const BUSINESS_TYPES = [
@@ -44,7 +46,7 @@ const AVAILABLE_TOOLS = [
     },
 ];
 
-const SectionCard = ({ icon: Icon, title, subtitle, children }) => (
+const SectionCard = ({ icon: Icon, title, subtitle, action, children }) => (
     <div style={{
         padding: '24px', borderRadius: '14px', marginBottom: '16px',
         background: 'var(--bg-surface, #1E2025)',
@@ -74,6 +76,7 @@ const SectionCard = ({ icon: Icon, title, subtitle, children }) => (
                     )}
                 </div>
             </div>
+            {action}
         </div>
         {children}
     </div>
@@ -132,6 +135,20 @@ function SettingsPage() {
     const [savingAgent, setSavingAgent] = useState(false);
     const [agentSuccess, setAgentSuccess] = useState(false);
     const [agentError, setAgentError] = useState(null);
+
+    const [teamMembers, setTeamMembers] = useState([]);
+    const [loadingTeam, setLoadingTeam] = useState(true);
+    const [teamError, setTeamError] = useState(null);
+    const [teamFeedback, setTeamFeedback] = useState(null);
+    const [showAddMemberForm, setShowAddMemberForm] = useState(false);
+    const [addingMember, setAddingMember] = useState(false);
+    const [deletingMemberId, setDeletingMemberId] = useState(null);
+    const [newMember, setNewMember] = useState({
+        name: '',
+        email: '',
+        password: '',
+        role: 'SALES_REP',
+    });
 
     const [saving, setSaving] = useState(false);
     const [savedSuccess, setSavedSuccess] = useState(false);
@@ -213,6 +230,100 @@ function SettingsPage() {
             cancelled = true;
         };
     }, [activeOrgId]);
+
+    const loadTeam = useCallback(async () => {
+        setLoadingTeam(true);
+        setTeamError(null);
+        try {
+            const list = await leadflowService.getTeam();
+            setTeamMembers(Array.isArray(list) ? list : []);
+        } catch (err) {
+            setTeamError(
+                err?.response?.data?.error ||
+                    err?.message ||
+                    'Failed to load workspace team members.'
+            );
+            setTeamMembers([]);
+        } finally {
+            setLoadingTeam(false);
+        }
+    }, [activeOrgId]);
+
+    useEffect(() => {
+        loadTeam();
+    }, [loadTeam]);
+
+    const handleAddTeamMember = async (e) => {
+        e.preventDefault();
+        setTeamError(null);
+        setTeamFeedback(null);
+
+        const trimmedName = newMember.name.trim();
+        const trimmedEmail = newMember.email.trim();
+        if (!trimmedName) {
+            setTeamError('Full name is required.');
+            return;
+        }
+        if (!trimmedEmail) {
+            setTeamError('Email address is required.');
+            return;
+        }
+        if (newMember.password.length < 8) {
+            setTeamError('Temporary password must be at least 8 characters.');
+            return;
+        }
+
+        setAddingMember(true);
+        try {
+            const created = await leadflowService.createTeamMember({
+                name: trimmedName,
+                email: trimmedEmail,
+                password: newMember.password,
+                role: newMember.role,
+            });
+            setNewMember({ name: '', email: '', password: '', role: 'SALES_REP' });
+            setShowAddMemberForm(false);
+            setTeamFeedback(
+                `Added ${created.name || created.displayName} (${getRoleDisplayLabel(created.role)}) to this workspace.`
+            );
+            await loadTeam();
+        } catch (err) {
+            setTeamError(
+                err?.response?.data?.error ||
+                    err?.message ||
+                    'Failed to create team member.'
+            );
+        } finally {
+            setAddingMember(false);
+        }
+    };
+
+    const handleDeleteTeamMember = async (member) => {
+        if (!member?.id || member.id === user?.id || isSuperAdmin(member.role)) {
+            return;
+        }
+        const label = member.name || member.displayName || member.email;
+        if (!window.confirm(`Remove ${label} (${member.email}) from this business?`)) {
+            return;
+        }
+
+        setTeamError(null);
+        setTeamFeedback(null);
+        setDeletingMemberId(member.id);
+        try {
+            await leadflowService.deleteTeamMember(member.id);
+            setTeamFeedback(`Removed ${label} from this workspace.`);
+            await loadTeam();
+        } catch (err) {
+            setTeamError(
+                err?.response?.data?.error ||
+                    err?.message ||
+                    'Failed to remove team member.'
+            );
+        } finally {
+            setDeletingMemberId(null);
+        }
+    };
 
     const applyTheme = (theme) => {
         document.documentElement.setAttribute('data-theme', theme);
@@ -536,6 +647,268 @@ function SettingsPage() {
                             </button>
                         </div>
                     </>
+                )}
+            </SectionCard>
+
+            {/* Team Members Section */}
+            <SectionCard
+                icon={Users}
+                title="Team Members"
+                subtitle="Manage Owner and Sales Rep accounts strictly scoped to this workspace"
+                action={
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setTeamError(null);
+                            setTeamFeedback(null);
+                            setShowAddMemberForm((prev) => !prev);
+                        }}
+                        style={{
+                            padding: '8px 14px',
+                            borderRadius: '8px',
+                            border: showAddMemberForm ? '1px solid var(--border-subtle, #333)' : 'none',
+                            background: showAddMemberForm ? 'transparent' : 'var(--brand-gradient)',
+                            color: showAddMemberForm ? 'var(--text-primary, #F5F6FA)' : '#fff',
+                            fontSize: '12px',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                        }}
+                    >
+                        {showAddMemberForm ? <X size={14} /> : <UserPlus size={14} />}
+                        {showAddMemberForm ? 'Cancel' : 'Add Team Member'}
+                    </button>
+                }
+            >
+                {teamError && (
+                    <div style={{
+                        marginBottom: '14px', padding: '10px 12px', borderRadius: '8px',
+                        background: 'rgba(239, 68, 68, 0.12)', border: '1px solid rgba(239, 68, 68, 0.35)',
+                        color: '#FCA5A5', fontSize: '12px', display: 'flex', alignItems: 'center', gap: '8px'
+                    }}>
+                        <AlertCircle size={14} /> {teamError}
+                    </div>
+                )}
+
+                {teamFeedback && (
+                    <div style={{
+                        marginBottom: '14px', padding: '10px 12px', borderRadius: '8px',
+                        background: 'rgba(52, 211, 153, 0.12)', border: '1px solid rgba(52, 211, 153, 0.35)',
+                        color: '#34D399', fontSize: '12px', display: 'flex', alignItems: 'center', gap: '8px'
+                    }}>
+                        <CheckCircle size={14} /> {teamFeedback}
+                    </div>
+                )}
+
+                {showAddMemberForm && (
+                    <form
+                        onSubmit={handleAddTeamMember}
+                        style={{
+                            marginBottom: '18px',
+                            padding: '16px',
+                            borderRadius: '12px',
+                            background: 'rgba(128, 91, 231, 0.06)',
+                            border: '1px solid rgba(128, 91, 231, 0.28)',
+                        }}
+                    >
+                        <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary, #F5F6FA)', marginBottom: '12px' }}>
+                            Create New Team Account
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
+                            <div>
+                                <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-muted, #888)', marginBottom: '5px' }}>
+                                    Full Name
+                                </label>
+                                <input
+                                    type="text"
+                                    required
+                                    value={newMember.name}
+                                    onChange={(e) => setNewMember((p) => ({ ...p, name: e.target.value }))}
+                                    placeholder="e.g. Salma Hassan"
+                                    style={{
+                                        width: '100%', padding: '9px 12px', borderRadius: '8px',
+                                        border: '1px solid var(--border-subtle, #333)',
+                                        background: 'var(--bg-input, #262626)',
+                                        color: 'var(--text-primary, #F5F6FA)', fontSize: '13px',
+                                        outline: 'none', boxSizing: 'border-box',
+                                    }}
+                                />
+                            </div>
+                            <div>
+                                <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-muted, #888)', marginBottom: '5px' }}>
+                                    Work Email
+                                </label>
+                                <input
+                                    type="email"
+                                    required
+                                    value={newMember.email}
+                                    onChange={(e) => setNewMember((p) => ({ ...p, email: e.target.value }))}
+                                    placeholder="salma@business.com"
+                                    style={{
+                                        width: '100%', padding: '9px 12px', borderRadius: '8px',
+                                        border: '1px solid var(--border-subtle, #333)',
+                                        background: 'var(--bg-input, #262626)',
+                                        color: 'var(--text-primary, #F5F6FA)', fontSize: '13px',
+                                        outline: 'none', boxSizing: 'border-box',
+                                    }}
+                                />
+                            </div>
+                            <div>
+                                <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-muted, #888)', marginBottom: '5px' }}>
+                                    Temporary Password
+                                </label>
+                                <input
+                                    type="password"
+                                    required
+                                    minLength={8}
+                                    value={newMember.password}
+                                    onChange={(e) => setNewMember((p) => ({ ...p, password: e.target.value }))}
+                                    placeholder="Min. 8 characters"
+                                    style={{
+                                        width: '100%', padding: '9px 12px', borderRadius: '8px',
+                                        border: '1px solid var(--border-subtle, #333)',
+                                        background: 'var(--bg-input, #262626)',
+                                        color: 'var(--text-primary, #F5F6FA)', fontSize: '13px',
+                                        outline: 'none', boxSizing: 'border-box',
+                                    }}
+                                />
+                            </div>
+                            <div>
+                                <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-muted, #888)', marginBottom: '5px' }}>
+                                    Role
+                                </label>
+                                <select
+                                    value={newMember.role}
+                                    onChange={(e) => setNewMember((p) => ({ ...p, role: e.target.value }))}
+                                    style={{
+                                        width: '100%', padding: '9px 12px', borderRadius: '8px',
+                                        border: '1px solid var(--border-subtle, #333)',
+                                        background: 'var(--bg-input, #262626)',
+                                        color: 'var(--text-primary, #F5F6FA)', fontSize: '13px',
+                                        outline: 'none', boxSizing: 'border-box',
+                                    }}
+                                >
+                                    <option value="SALES_REP">Sales Rep</option>
+                                    <option value="OWNER">Owner</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '14px' }}>
+                            <button
+                                type="submit"
+                                disabled={addingMember}
+                                style={{
+                                    padding: '9px 18px', borderRadius: '8px', border: 'none',
+                                    background: addingMember ? 'rgba(128, 91, 231, 0.35)' : 'var(--brand-gradient)',
+                                    color: '#fff', fontSize: '13px', fontWeight: 600,
+                                    cursor: addingMember ? 'not-allowed' : 'pointer',
+                                    display: 'flex', alignItems: 'center', gap: '6px',
+                                }}
+                            >
+                                {addingMember ? <Loader2 className="spin" size={14} /> : <UserPlus size={14} />}
+                                {addingMember ? 'Creating Account...' : 'Create Team Account'}
+                            </button>
+                        </div>
+                    </form>
+                )}
+
+                {loadingTeam ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--text-muted, #888)', fontSize: '13px', padding: '12px 0' }}>
+                        <Loader2 className="spin" size={16} /> Loading workspace team...
+                    </div>
+                ) : teamMembers.length === 0 ? (
+                    <div style={{ fontSize: '13px', color: 'var(--text-muted, #888)', padding: '8px 0' }}>
+                        No team members found in this workspace yet.
+                    </div>
+                ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                        {teamMembers.map((member) => {
+                            const roleUpper = String(member.role || '').trim().toUpperCase();
+                            const isSelf = member.id === user?.id;
+                            const protectedAdmin = isSuperAdmin(roleUpper);
+                            const canRemove = !isSelf && !protectedAdmin;
+                            const isDeleting = deletingMemberId === member.id;
+
+                            const roleColors =
+                                roleUpper === 'SUPER_ADMIN'
+                                    ? { bg: 'rgba(128, 91, 231, 0.18)', text: '#B79FF8' }
+                                    : roleUpper === 'OWNER' || roleUpper === 'ADMIN'
+                                    ? { bg: 'rgba(52, 211, 153, 0.14)', text: '#34D399' }
+                                    : { bg: 'rgba(56, 189, 248, 0.14)', text: '#38BDF8' };
+
+                            return (
+                                <div
+                                    key={member.id}
+                                    style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'space-between',
+                                        gap: '12px',
+                                        padding: '12px 14px',
+                                        borderRadius: '10px',
+                                        background: 'var(--bg-input, #262626)',
+                                        border: '1px solid var(--border-subtle, #333)',
+                                        flexWrap: 'wrap',
+                                    }}
+                                >
+                                    <div style={{ minWidth: 0 }}>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                            <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary, #F5F6FA)' }}>
+                                                {member.name || member.displayName || 'Unnamed User'}
+                                            </span>
+                                            <span
+                                                style={{
+                                                    fontSize: '11px',
+                                                    fontWeight: 600,
+                                                    padding: '2px 8px',
+                                                    borderRadius: '6px',
+                                                    background: roleColors.bg,
+                                                    color: roleColors.text,
+                                                }}
+                                            >
+                                                {getRoleDisplayLabel(member.role)}
+                                            </span>
+                                            {isSelf && (
+                                                <span style={{ fontSize: '11px', color: 'var(--text-muted, #888)' }}>
+                                                    (You)
+                                                </span>
+                                            )}
+                                        </div>
+                                        <div style={{ fontSize: '12px', color: 'var(--text-muted, #888)', marginTop: '3px' }}>
+                                            {member.email}
+                                        </div>
+                                    </div>
+
+                                    {canRemove && (
+                                        <button
+                                            type="button"
+                                            disabled={isDeleting}
+                                            onClick={() => handleDeleteTeamMember(member)}
+                                            style={{
+                                                padding: '7px 12px',
+                                                borderRadius: '8px',
+                                                border: '1px solid rgba(239, 68, 68, 0.35)',
+                                                background: 'rgba(239, 68, 68, 0.08)',
+                                                color: '#FCA5A5',
+                                                fontSize: '12px',
+                                                fontWeight: 600,
+                                                cursor: isDeleting ? 'not-allowed' : 'pointer',
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                gap: '5px',
+                                                opacity: isDeleting ? 0.6 : 1,
+                                            }}
+                                        >
+                                            {isDeleting ? <Loader2 className="spin" size={13} /> : <Trash2 size={13} />}
+                                            {isDeleting ? 'Removing...' : 'Remove'}
+                                        </button>
+                                    )}
+                                </div>
+                            );
+                        })}
+                    </div>
                 )}
             </SectionCard>
 

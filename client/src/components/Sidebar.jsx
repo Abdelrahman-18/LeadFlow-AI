@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../context/AuthContext';
@@ -14,9 +15,28 @@ import {
     LayoutDashboard, MessageSquare, TrendingUp, Brain,
     BookOpen, CheckSquare, Puzzle, Settings,
     LogOut, Sun, Moon, Search,
-    ChevronLeft, Menu, Bot, Building2, ChevronsUpDown, Check
+    ChevronLeft, Menu, Bot, Building2, ChevronsUpDown, Check,
+    Plus, X, CheckCircle2, AlertCircle, Loader2, ArrowRight
 } from 'lucide-react';
 import './Sidebar.css';
+
+const INITIAL_ONBOARD_FORM = {
+    name: '',
+    businessType: 'ECOMMERCE',
+    ownerName: '',
+    ownerEmail: '',
+    ownerPassword: '',
+    salesName: '',
+    salesEmail: '',
+    salesPassword: '',
+};
+
+const ONBOARD_BUSINESS_TYPES = [
+    { value: 'ECOMMERCE', label: 'E-Commerce Store' },
+    { value: 'CLINIC', label: 'Medical / Dental Clinic' },
+    { value: 'REAL_ESTATE', label: 'Real Estate & Property' },
+    { value: 'GENERAL', label: 'General Business' },
+];
 
 const Sidebar = ({ isSidebarCollapsed: controlledCollapsed, onToggleSidebar, isMobile = false }) => {
     const { t } = useTranslation();
@@ -27,6 +47,11 @@ const Sidebar = ({ isSidebarCollapsed: controlledCollapsed, onToggleSidebar, isM
     const [isSearchOpen, setIsSearchOpen] = useState(false);
     const [organizations, setOrganizations] = useState([]);
     const [isOrgMenuOpen, setIsOrgMenuOpen] = useState(false);
+    const [isOnboardModalOpen, setIsOnboardModalOpen] = useState(false);
+    const [onboardForm, setOnboardForm] = useState(INITIAL_ONBOARD_FORM);
+    const [onboardLoading, setOnboardLoading] = useState(false);
+    const [onboardError, setOnboardError] = useState(null);
+    const [onboardResult, setOnboardResult] = useState(null);
 
     // Support both controlled prop from AppLayout and standalone internal state
     const [internalCollapsed, setInternalCollapsed] = useState(false);
@@ -73,31 +98,42 @@ const Sidebar = ({ isSidebarCollapsed: controlledCollapsed, onToggleSidebar, isM
 
     const canSwitchWorkspaces = isSuperAdmin(user?.role);
 
-    useEffect(() => {
+    const fetchOrganizations = useCallback(async () => {
         if (!user || !canSwitchWorkspaces) {
             setOrganizations([]);
-            return;
+            return [];
         }
+        const data = await leadflowService.getOrganizations();
+        const list = Array.isArray(data?.organizations)
+            ? data.organizations
+            : Array.isArray(data?.items)
+            ? data.items
+            : [];
+        setOrganizations(list);
+        return list;
+    }, [user, canSwitchWorkspaces]);
+
+    useEffect(() => {
         let cancelled = false;
-        leadflowService
-            .getOrganizations()
-            .then((data) => {
-                if (cancelled) return;
-                const list = Array.isArray(data?.organizations)
-                    ? data.organizations
-                    : Array.isArray(data?.items)
-                    ? data.items
-                    : [];
-                setOrganizations(list);
-            })
-            .catch(() => {
-                if (!cancelled) setOrganizations([]);
-            });
+        fetchOrganizations().catch(() => {
+            if (!cancelled) setOrganizations([]);
+        });
 
         return () => {
             cancelled = true;
         };
-    }, [user?.id, canSwitchWorkspaces]);
+    }, [fetchOrganizations]);
+
+    useEffect(() => {
+        if (!isOnboardModalOpen) return;
+        const onKeyDown = (e) => {
+            if (e.key === 'Escape' && !onboardLoading) {
+                setIsOnboardModalOpen(false);
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [isOnboardModalOpen, onboardLoading]);
 
     const activeOrgId = getActiveOrganizationId(user);
     const activeOrg =
@@ -108,6 +144,56 @@ const Sidebar = ({ isSidebarCollapsed: controlledCollapsed, onToggleSidebar, isM
         if (!orgId || orgId === activeOrgId) return;
         setActiveOrganizationId(orgId);
         window.location.reload();
+    };
+
+    const handleOpenOnboardModal = () => {
+        setIsOrgMenuOpen(false);
+        setOnboardForm(INITIAL_ONBOARD_FORM);
+        setOnboardError(null);
+        setOnboardResult(null);
+        setIsOnboardModalOpen(true);
+    };
+
+    const handleOnboardSubmit = async (e) => {
+        e.preventDefault();
+        setOnboardError(null);
+
+        if (!onboardForm.name.trim()) {
+            setOnboardError('Business name is required.');
+            return;
+        }
+        if (onboardForm.ownerPassword.length < 8 || onboardForm.salesPassword.length < 8) {
+            setOnboardError('Both Owner and Sales Rep passwords must be at least 8 characters.');
+            return;
+        }
+
+        setOnboardLoading(true);
+        try {
+            const created = await leadflowService.createOrganization({
+                name: onboardForm.name.trim(),
+                businessType: onboardForm.businessType,
+                owner: {
+                    name: onboardForm.ownerName.trim(),
+                    email: onboardForm.ownerEmail.trim(),
+                    password: onboardForm.ownerPassword,
+                },
+                salesRep: {
+                    name: onboardForm.salesName.trim(),
+                    email: onboardForm.salesEmail.trim(),
+                    password: onboardForm.salesPassword,
+                },
+            });
+            setOnboardResult(created);
+            await fetchOrganizations().catch(() => {});
+        } catch (err) {
+            setOnboardError(
+                err?.response?.data?.error ||
+                    err?.message ||
+                    'Failed to onboard business workspace.'
+            );
+        } finally {
+            setOnboardLoading(false);
+        }
     };
 
     const toggleTheme = () => {
@@ -205,8 +291,8 @@ const Sidebar = ({ isSidebarCollapsed: controlledCollapsed, onToggleSidebar, isM
                 </button>
             </div>
 
-            {/* Super Admin Workspace Switcher (never rendered for OWNER or SALES_REP) */}
-            {!isSidebarCollapsed && canSwitchWorkspaces && organizations.length > 1 && activeOrg && (
+            {/* Super Admin Workspace Switcher & Onboarding (never rendered for OWNER or SALES_REP) */}
+            {!isSidebarCollapsed && canSwitchWorkspaces && (
                 <div className="sidebar-workspace-container">
                     <button
                         type="button"
@@ -217,13 +303,23 @@ const Sidebar = ({ isSidebarCollapsed: controlledCollapsed, onToggleSidebar, isM
                         <div className="workspace-switcher-meta">
                             <Building2 size={14} className="workspace-icon" />
                             <div className="workspace-text-group">
-                                <div className="workspace-name">{activeOrg.name}</div>
+                                <div className="workspace-name">
+                                    {activeOrg?.name || 'Select Workspace'}
+                                </div>
                                 <span className="workspace-pill">
-                                    {activeOrg.businessType || 'GENERAL'}
+                                    {activeOrg?.businessType || 'PLATFORM'}
                                 </span>
                             </div>
                         </div>
                         <ChevronsUpDown size={14} style={{ color: 'var(--text-secondary)', flexShrink: 0 }} />
+                    </button>
+
+                    <button
+                        type="button"
+                        className="workspace-new-btn"
+                        onClick={handleOpenOnboardModal}
+                    >
+                        <Plus size={13} /> New Business
                     </button>
 
                     {isOrgMenuOpen && (
@@ -235,7 +331,7 @@ const Sidebar = ({ isSidebarCollapsed: controlledCollapsed, onToggleSidebar, isM
                             <div className="workspace-dropdown" role="listbox" aria-label="Workspaces">
                                 <div className="workspace-dropdown-header">Switch Workspace</div>
                                 {organizations.map((org) => {
-                                    const selected = org.id === activeOrg.id;
+                                    const selected = org.id === activeOrg?.id;
                                     return (
                                         <button
                                             key={org.id}
@@ -253,6 +349,17 @@ const Sidebar = ({ isSidebarCollapsed: controlledCollapsed, onToggleSidebar, isM
                                         </button>
                                     );
                                 })}
+                                <div className="workspace-dropdown-divider" />
+                                <button
+                                    type="button"
+                                    className="workspace-option"
+                                    onClick={handleOpenOnboardModal}
+                                    style={{ color: '#B79FF8', fontWeight: 600 }}
+                                >
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}>
+                                        <Plus size={13} /> Onboard New Business
+                                    </div>
+                                </button>
                             </div>
                         </>
                     )}
@@ -388,6 +495,461 @@ const Sidebar = ({ isSidebarCollapsed: controlledCollapsed, onToggleSidebar, isM
                     </div>
                 </div>
             </div>
+
+            {isOnboardModalOpen &&
+                createPortal(
+                    <div
+                        style={{
+                            position: 'fixed',
+                            inset: 0,
+                            zIndex: 1300,
+                            background: 'rgba(0, 0, 0, 0.72)',
+                            backdropFilter: 'blur(4px)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            padding: '16px',
+                        }}
+                        onClick={() => {
+                            if (!onboardLoading) setIsOnboardModalOpen(false);
+                        }}
+                    >
+                        <div
+                            role="dialog"
+                            aria-modal="true"
+                            aria-labelledby="onboard-business-title"
+                            onClick={(e) => e.stopPropagation()}
+                            style={{
+                                width: '100%',
+                                maxWidth: '580px',
+                                maxHeight: '90vh',
+                                overflowY: 'auto',
+                                borderRadius: '16px',
+                                background: 'var(--bg-surface, #1E2025)',
+                                border: '1px solid var(--border-subtle, #2f323a)',
+                                boxShadow: '0 24px 60px rgba(0, 0, 0, 0.55)',
+                                padding: '24px',
+                                color: 'var(--text-primary, #F5F6FA)',
+                            }}
+                        >
+                            <div
+                                style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    marginBottom: '18px',
+                                    paddingBottom: '14px',
+                                    borderBottom: '1px solid var(--border-subtle, #2a2d35)',
+                                }}
+                            >
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                                    <div
+                                        style={{
+                                            width: '34px',
+                                            height: '34px',
+                                            borderRadius: '10px',
+                                            background: 'rgba(128, 91, 231, 0.16)',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            color: '#B79FF8',
+                                        }}
+                                    >
+                                        <Building2 size={18} />
+                                    </div>
+                                    <div>
+                                        <h2
+                                            id="onboard-business-title"
+                                            style={{ margin: 0, fontSize: '16px', fontWeight: 700 }}
+                                        >
+                                            Onboard New Business
+                                        </h2>
+                                        <div style={{ fontSize: '12px', color: 'var(--text-muted, #888)' }}>
+                                            Provision an isolated tenant with Owner & Sales Rep accounts
+                                        </div>
+                                    </div>
+                                </div>
+                                <button
+                                    type="button"
+                                    disabled={onboardLoading}
+                                    onClick={() => setIsOnboardModalOpen(false)}
+                                    style={{
+                                        background: 'transparent',
+                                        border: '1px solid var(--border-subtle, #333)',
+                                        borderRadius: '8px',
+                                        width: '30px',
+                                        height: '30px',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        color: 'var(--text-muted, #999)',
+                                        cursor: onboardLoading ? 'not-allowed' : 'pointer',
+                                    }}
+                                    aria-label="Close modal"
+                                >
+                                    <X size={16} />
+                                </button>
+                            </div>
+
+                            {onboardError && (
+                                <div
+                                    style={{
+                                        marginBottom: '14px',
+                                        padding: '10px 12px',
+                                        borderRadius: '8px',
+                                        background: 'rgba(239, 68, 68, 0.12)',
+                                        border: '1px solid rgba(239, 68, 68, 0.35)',
+                                        color: '#FCA5A5',
+                                        fontSize: '12px',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: '8px',
+                                    }}
+                                >
+                                    <AlertCircle size={15} /> {onboardError}
+                                </div>
+                            )}
+
+                            {onboardResult ? (
+                                <div>
+                                    <div
+                                        style={{
+                                            padding: '16px',
+                                            borderRadius: '12px',
+                                            background: 'rgba(52, 211, 153, 0.1)',
+                                            border: '1px solid rgba(52, 211, 153, 0.3)',
+                                            marginBottom: '16px',
+                                        }}
+                                    >
+                                        <div
+                                            style={{
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                gap: '8px',
+                                                color: '#34D399',
+                                                fontSize: '14px',
+                                                fontWeight: 700,
+                                                marginBottom: '8px',
+                                            }}
+                                        >
+                                            <CheckCircle2 size={18} /> Business Workspace Provisioned!
+                                        </div>
+                                        <div style={{ fontSize: '13px', color: 'var(--text-primary, #F5F6FA)' }}>
+                                            <strong>{onboardResult.organization?.name}</strong>{' '}
+                                            <span className="workspace-pill" style={{ marginLeft: '6px' }}>
+                                                {onboardResult.organization?.businessType}
+                                            </span>
+                                        </div>
+                                        <div style={{ fontSize: '12px', color: 'var(--text-muted, #888)', marginTop: '4px' }}>
+                                            Slug: <code>{onboardResult.organization?.slug}</code>
+                                        </div>
+                                    </div>
+
+                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '18px' }}>
+                                        <div
+                                            style={{
+                                                padding: '12px',
+                                                borderRadius: '10px',
+                                                background: 'var(--bg-input, #262626)',
+                                                border: '1px solid var(--border-subtle, #333)',
+                                            }}
+                                        >
+                                            <div style={{ fontSize: '11px', fontWeight: 700, color: '#34D399', marginBottom: '4px' }}>
+                                                BUSINESS OWNER
+                                            </div>
+                                            <div style={{ fontSize: '13px', fontWeight: 600 }}>
+                                                {onboardResult.accounts?.owner?.name}
+                                            </div>
+                                            <div style={{ fontSize: '12px', color: 'var(--text-muted, #888)' }}>
+                                                {onboardResult.accounts?.owner?.email}
+                                            </div>
+                                        </div>
+                                        <div
+                                            style={{
+                                                padding: '12px',
+                                                borderRadius: '10px',
+                                                background: 'var(--bg-input, #262626)',
+                                                border: '1px solid var(--border-subtle, #333)',
+                                            }}
+                                        >
+                                            <div style={{ fontSize: '11px', fontWeight: 700, color: '#38BDF8', marginBottom: '4px' }}>
+                                                SALES WORKER
+                                            </div>
+                                            <div style={{ fontSize: '13px', fontWeight: 600 }}>
+                                                {onboardResult.accounts?.salesRep?.name}
+                                            </div>
+                                            <div style={{ fontSize: '12px', color: 'var(--text-muted, #888)' }}>
+                                                {onboardResult.accounts?.salesRep?.email}
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+                                        <button
+                                            type="button"
+                                            onClick={() => setIsOnboardModalOpen(false)}
+                                            style={{
+                                                padding: '9px 16px',
+                                                borderRadius: '8px',
+                                                border: '1px solid var(--border-subtle, #333)',
+                                                background: 'transparent',
+                                                color: 'var(--text-primary, #F5F6FA)',
+                                                fontSize: '13px',
+                                                fontWeight: 600,
+                                                cursor: 'pointer',
+                                            }}
+                                        >
+                                            Done
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleSelectWorkspace(onboardResult.organization?.id)}
+                                            style={{
+                                                padding: '9px 18px',
+                                                borderRadius: '8px',
+                                                border: 'none',
+                                                background: 'var(--brand-gradient)',
+                                                color: '#fff',
+                                                fontSize: '13px',
+                                                fontWeight: 600,
+                                                cursor: 'pointer',
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                gap: '6px',
+                                            }}
+                                        >
+                                            Switch to Workspace <ArrowRight size={14} />
+                                        </button>
+                                    </div>
+                                </div>
+                            ) : (
+                                <form onSubmit={handleOnboardSubmit}>
+                                    <div style={{ marginBottom: '16px' }}>
+                                        <div style={{ fontSize: '12px', fontWeight: 700, color: '#B79FF8', marginBottom: '8px', textTransform: 'uppercase', letterSpacing: '0.4px' }}>
+                                            1. Business Details
+                                        </div>
+                                        <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: '10px' }}>
+                                            <div>
+                                                <label style={{ display: 'block', fontSize: '11px', color: 'var(--text-muted, #888)', marginBottom: '4px', fontWeight: 600 }}>
+                                                    Business Name
+                                                </label>
+                                                <input
+                                                    type="text"
+                                                    required
+                                                    value={onboardForm.name}
+                                                    onChange={(e) => setOnboardForm((p) => ({ ...p, name: e.target.value }))}
+                                                    placeholder="e.g. Zenith Real Estate"
+                                                    style={{
+                                                        width: '100%', padding: '9px 12px', borderRadius: '8px',
+                                                        border: '1px solid var(--border-subtle, #333)',
+                                                        background: 'var(--bg-input, #262626)',
+                                                        color: 'var(--text-primary, #F5F6FA)', fontSize: '13px',
+                                                        outline: 'none', boxSizing: 'border-box',
+                                                    }}
+                                                />
+                                            </div>
+                                            <div>
+                                                <label style={{ display: 'block', fontSize: '11px', color: 'var(--text-muted, #888)', marginBottom: '4px', fontWeight: 600 }}>
+                                                    Business Vertical
+                                                </label>
+                                                <select
+                                                    value={onboardForm.businessType}
+                                                    onChange={(e) => setOnboardForm((p) => ({ ...p, businessType: e.target.value }))}
+                                                    style={{
+                                                        width: '100%', padding: '9px 12px', borderRadius: '8px',
+                                                        border: '1px solid var(--border-subtle, #333)',
+                                                        background: 'var(--bg-input, #262626)',
+                                                        color: 'var(--text-primary, #F5F6FA)', fontSize: '13px',
+                                                        outline: 'none', boxSizing: 'border-box',
+                                                    }}
+                                                >
+                                                    {ONBOARD_BUSINESS_TYPES.map((bt) => (
+                                                        <option key={bt.value} value={bt.value}>
+                                                            {bt.label}
+                                                        </option>
+                                                    ))}
+                                                </select>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div style={{ marginBottom: '16px', padding: '12px', borderRadius: '10px', background: 'rgba(52, 211, 153, 0.05)', border: '1px solid rgba(52, 211, 153, 0.2)' }}>
+                                        <div style={{ fontSize: '12px', fontWeight: 700, color: '#34D399', marginBottom: '8px', textTransform: 'uppercase', letterSpacing: '0.4px' }}>
+                                            2. Business Owner (OWNER)
+                                        </div>
+                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                                            <div>
+                                                <label style={{ display: 'block', fontSize: '11px', color: 'var(--text-muted, #888)', marginBottom: '4px', fontWeight: 600 }}>
+                                                    Owner Name
+                                                </label>
+                                                <input
+                                                    type="text"
+                                                    required
+                                                    value={onboardForm.ownerName}
+                                                    onChange={(e) => setOnboardForm((p) => ({ ...p, ownerName: e.target.value }))}
+                                                    placeholder="e.g. TarekMansour"
+                                                    style={{
+                                                        width: '100%', padding: '9px 12px', borderRadius: '8px',
+                                                        border: '1px solid var(--border-subtle, #333)',
+                                                        background: 'var(--bg-input, #262626)',
+                                                        color: 'var(--text-primary, #F5F6FA)', fontSize: '13px',
+                                                        outline: 'none', boxSizing: 'border-box',
+                                                    }}
+                                                />
+                                            </div>
+                                            <div>
+                                                <label style={{ display: 'block', fontSize: '11px', color: 'var(--text-muted, #888)', marginBottom: '4px', fontWeight: 600 }}>
+                                                    Owner Email
+                                                </label>
+                                                <input
+                                                    type="email"
+                                                    required
+                                                    value={onboardForm.ownerEmail}
+                                                    onChange={(e) => setOnboardForm((p) => ({ ...p, ownerEmail: e.target.value }))}
+                                                    placeholder="owner@business.com"
+                                                    style={{
+                                                        width: '100%', padding: '9px 12px', borderRadius: '8px',
+                                                        border: '1px solid var(--border-subtle, #333)',
+                                                        background: 'var(--bg-input, #262626)',
+                                                        color: 'var(--text-primary, #F5F6FA)', fontSize: '13px',
+                                                        outline: 'none', boxSizing: 'border-box',
+                                                    }}
+                                                />
+                                            </div>
+                                        </div>
+                                        <div style={{ marginTop: '10px' }}>
+                                            <label style={{ display: 'block', fontSize: '11px', color: 'var(--text-muted, #888)', marginBottom: '4px', fontWeight: 600 }}>
+                                                Owner Initial Password
+                                            </label>
+                                            <input
+                                                type="password"
+                                                required
+                                                minLength={8}
+                                                value={onboardForm.ownerPassword}
+                                                onChange={(e) => setOnboardForm((p) => ({ ...p, ownerPassword: e.target.value }))}
+                                                placeholder="Minimum 8 characters"
+                                                style={{
+                                                    width: '100%', padding: '9px 12px', borderRadius: '8px',
+                                                    border: '1px solid var(--border-subtle, #333)',
+                                                    background: 'var(--bg-input, #262626)',
+                                                    color: 'var(--text-primary, #F5F6FA)', fontSize: '13px',
+                                                    outline: 'none', boxSizing: 'border-box',
+                                                }}
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div style={{ marginBottom: '18px', padding: '12px', borderRadius: '10px', background: 'rgba(56, 189, 248, 0.05)', border: '1px solid rgba(56, 189, 248, 0.2)' }}>
+                                        <div style={{ fontSize: '12px', fontWeight: 700, color: '#38BDF8', marginBottom: '8px', textTransform: 'uppercase', letterSpacing: '0.4px' }}>
+                                            3. Sales Worker (SALES_REP)
+                                        </div>
+                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                                            <div>
+                                                <label style={{ display: 'block', fontSize: '11px', color: 'var(--text-muted, #888)', marginBottom: '4px', fontWeight: 600 }}>
+                                                    Sales Rep Name
+                                                </label>
+                                                <input
+                                                    type="text"
+                                                    required
+                                                    value={onboardForm.salesName}
+                                                    onChange={(e) => setOnboardForm((p) => ({ ...p, salesName: e.target.value }))}
+                                                    placeholder="e.g. Nour Adel"
+                                                    style={{
+                                                        width: '100%', padding: '9px 12px', borderRadius: '8px',
+                                                        border: '1px solid var(--border-subtle, #333)',
+                                                        background: 'var(--bg-input, #262626)',
+                                                        color: 'var(--text-primary, #F5F6FA)', fontSize: '13px',
+                                                        outline: 'none', boxSizing: 'border-box',
+                                                    }}
+                                                />
+                                            </div>
+                                            <div>
+                                                <label style={{ display: 'block', fontSize: '11px', color: 'var(--text-muted, #888)', marginBottom: '4px', fontWeight: 600 }}>
+                                                    Sales Rep Email
+                                                </label>
+                                                <input
+                                                    type="email"
+                                                    required
+                                                    value={onboardForm.salesEmail}
+                                                    onChange={(e) => setOnboardForm((p) => ({ ...p, salesEmail: e.target.value }))}
+                                                    placeholder="sales@business.com"
+                                                    style={{
+                                                        width: '100%', padding: '9px 12px', borderRadius: '8px',
+                                                        border: '1px solid var(--border-subtle, #333)',
+                                                        background: 'var(--bg-input, #262626)',
+                                                        color: 'var(--text-primary, #F5F6FA)', fontSize: '13px',
+                                                        outline: 'none', boxSizing: 'border-box',
+                                                    }}
+                                                />
+                                            </div>
+                                        </div>
+                                        <div style={{ marginTop: '10px' }}>
+                                            <label style={{ display: 'block', fontSize: '11px', color: 'var(--text-muted, #888)', marginBottom: '4px', fontWeight: 600 }}>
+                                                Sales Rep Initial Password
+                                            </label>
+                                            <input
+                                                type="password"
+                                                required
+                                                minLength={8}
+                                                value={onboardForm.salesPassword}
+                                                onChange={(e) => setOnboardForm((p) => ({ ...p, salesPassword: e.target.value }))}
+                                                placeholder="Minimum 8 characters"
+                                                style={{
+                                                    width: '100%', padding: '9px 12px', borderRadius: '8px',
+                                                    border: '1px solid var(--border-subtle, #333)',
+                                                    background: 'var(--bg-input, #262626)',
+                                                    color: 'var(--text-primary, #F5F6FA)', fontSize: '13px',
+                                                    outline: 'none', boxSizing: 'border-box',
+                                                }}
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+                                        <button
+                                            type="button"
+                                            disabled={onboardLoading}
+                                            onClick={() => setIsOnboardModalOpen(false)}
+                                            style={{
+                                                padding: '9px 16px',
+                                                borderRadius: '8px',
+                                                border: '1px solid var(--border-subtle, #333)',
+                                                background: 'transparent',
+                                                color: 'var(--text-primary, #F5F6FA)',
+                                                fontSize: '13px',
+                                                fontWeight: 600,
+                                                cursor: onboardLoading ? 'not-allowed' : 'pointer',
+                                            }}
+                                        >
+                                            Cancel
+                                        </button>
+                                        <button
+                                            type="submit"
+                                            disabled={onboardLoading}
+                                            style={{
+                                                padding: '9px 18px',
+                                                borderRadius: '8px',
+                                                border: 'none',
+                                                background: onboardLoading ? 'rgba(128, 91, 231, 0.35)' : 'var(--brand-gradient)',
+                                                color: '#fff',
+                                                fontSize: '13px',
+                                                fontWeight: 600,
+                                                cursor: onboardLoading ? 'not-allowed' : 'pointer',
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                gap: '6px',
+                                            }}
+                                        >
+                                            {onboardLoading ? <Loader2 className="spin" size={14} /> : <Plus size={14} />}
+                                            {onboardLoading ? 'Provisioning...' : 'Create Business & Accounts'}
+                                        </button>
+                                    </div>
+                                </form>
+                            )}
+                        </div>
+                    </div>,
+                    document.body
+                )}
         </aside>
     );
 };

@@ -6,6 +6,7 @@
 
 const express = require('express');
 const router = express.Router();
+const bcrypt = require('bcrypt');
 
 const { PrismaClient } = require('@prisma/client');
 const prisma = new PrismaClient();
@@ -920,31 +921,242 @@ router.put('/approvals/:id', async (req, res) => {
 });
 
 // ============================================================================
-// TEAM — List users in organization
+// TEAM — Tenant-scoped team management (GET for members, POST/DELETE OWNER+)
 // ============================================================================
+const ALLOWED_TEAM_CREATE_ROLES = ['OWNER', 'SALES_REP'];
+const EMAIL_FORMAT_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 router.get('/team', async (req, res) => {
     try {
         const members = await prisma.organizationMember.findMany({
             where: { organizationId: req.organizationId },
             include: {
                 user: {
-                    select: { id: true, displayName: true, email: true, role: true, active: true }
-                }
+                    select: {
+                        id: true,
+                        displayName: true,
+                        email: true,
+                        role: true,
+                        active: true,
+                        createdAt: true,
+                    },
+                },
             },
-            orderBy: { createdAt: 'asc' }
+            orderBy: { createdAt: 'asc' },
         });
 
-        res.json(members.map(m => ({
-            id: m.user.id,
-            displayName: m.user.displayName,
-            email: m.user.email,
-            role: m.user.role,
-            orgRole: m.role,
-            active: m.user.active
-        })));
+        const isCallerSuperAdmin =
+            String(req.user?.role || '').trim().toUpperCase() === 'SUPER_ADMIN';
+
+        const visibleMembers = isCallerSuperAdmin
+            ? members
+            : members.filter(
+                  (m) => String(m.user?.role || '').trim().toUpperCase() !== 'SUPER_ADMIN'
+              );
+
+        return res.json(
+            visibleMembers.map((m) => ({
+                id: m.user.id,
+                name: m.user.displayName,
+                displayName: m.user.displayName,
+                email: m.user.email,
+                role: m.user.role,
+                orgRole: m.role,
+                active: m.user.active,
+                createdAt: m.user.createdAt,
+            }))
+        );
     } catch (error) {
         console.error('[LeadFlow Team] Error:', error);
-        res.status(500).json({ error: 'Failed to fetch team' });
+        return res.status(500).json({ error: 'Failed to fetch team' });
+    }
+});
+
+router.post('/team', requireOwnerOrAbove, async (req, res) => {
+    try {
+        const { name, displayName, email, password, role } = req.body || {};
+
+        const trimmedName = String(name ?? displayName ?? '').trim();
+        const normalizedEmail = String(email || '').trim().toLowerCase();
+        const rawPassword = String(password || '');
+        const normalizedRole = String(role || '').trim().toUpperCase();
+
+        if (!trimmedName) {
+            return res.status(400).json({ error: 'Name is required' });
+        }
+        if (!EMAIL_FORMAT_REGEX.test(normalizedEmail)) {
+            return res.status(400).json({ error: 'A valid email address is required' });
+        }
+        if (rawPassword.length < 8) {
+            return res.status(400).json({ error: 'Password must be at least 8 characters' });
+        }
+        if (!ALLOWED_TEAM_CREATE_ROLES.includes(normalizedRole)) {
+            return res.status(400).json({ error: 'Role must be OWNER or SALES_REP' });
+        }
+
+        const existingUser = await prisma.user.findUnique({
+            where: { email: normalizedEmail },
+            select: { id: true },
+        });
+        if (existingUser) {
+            return res.status(409).json({ error: 'An account with this email already exists' });
+        }
+
+        const passwordHash = await bcrypt.hash(rawPassword, 10);
+
+        const createdUser = await prisma.$transaction(async (tx) => {
+            const user = await tx.user.create({
+                data: {
+                    email: normalizedEmail,
+                    displayName: trimmedName,
+                    passwordHash,
+                    role: normalizedRole,
+                    active: true,
+                    currentOrganizationId: req.organizationId,
+                },
+                select: {
+                    id: true,
+                    email: true,
+                    displayName: true,
+                    role: true,
+                    active: true,
+                    currentOrganizationId: true,
+                    createdAt: true,
+                },
+            });
+
+            await tx.organizationMember.create({
+                data: {
+                    organizationId: req.organizationId,
+                    userId: user.id,
+                    role: normalizedRole,
+                },
+            });
+
+            return user;
+        });
+
+        return res.status(201).json({
+            id: createdUser.id,
+            name: createdUser.displayName,
+            displayName: createdUser.displayName,
+            email: createdUser.email,
+            role: createdUser.role,
+            orgRole: normalizedRole,
+            organizationId: req.organizationId,
+            active: createdUser.active,
+            createdAt: createdUser.createdAt,
+        });
+    } catch (error) {
+        if (error?.code === 'P2002') {
+            return res.status(409).json({ error: 'An account with this email already exists' });
+        }
+        console.error('[LeadFlow Team Create] Error:', error);
+        return res.status(500).json({ error: 'Failed to create team member' });
+    }
+});
+
+async function clearUserReferences(tx, userId, organizationId = null) {
+    const scope = organizationId ? { organizationId } : {};
+    await tx.conversation.updateMany({
+        where: { ...scope, assignedTo: userId },
+        data: { assignedTo: null },
+    });
+    await tx.lead.updateMany({
+        where: { ...scope, assignedTo: userId },
+        data: { assignedTo: null },
+    });
+    await tx.order.updateMany({
+        where: { ...scope, assignedTo: userId },
+        data: { assignedTo: null },
+    });
+    await tx.approval.updateMany({
+        where: { ...scope, approvedBy: userId },
+        data: { approvedBy: null },
+    });
+    await tx.approval.updateMany({
+        where: { ...scope, requestedBy: userId },
+        data: { requestedBy: null },
+    });
+    await tx.chatHistory.updateMany({
+        where: { ...scope, userId },
+        data: { userId: null },
+    });
+}
+
+router.delete('/team/:id', requireOwnerOrAbove, async (req, res) => {
+    try {
+        const targetUserId = String(req.params.id || '').trim();
+        if (!targetUserId) {
+            return res.status(400).json({ error: 'User ID is required' });
+        }
+
+        if (targetUserId === req.user.id) {
+            return res.status(400).json({ error: 'You cannot remove your own account' });
+        }
+
+        const membership = await prisma.organizationMember.findUnique({
+            where: {
+                organizationId_userId: {
+                    organizationId: req.organizationId,
+                    userId: targetUserId,
+                },
+            },
+            include: {
+                user: {
+                    select: {
+                        id: true,
+                        email: true,
+                        role: true,
+                        currentOrganizationId: true,
+                    },
+                },
+            },
+        });
+
+        if (!membership) {
+            return res.status(404).json({ error: 'Team member not found in this organization' });
+        }
+
+        if (String(membership.user?.role || '').trim().toUpperCase() === 'SUPER_ADMIN') {
+            return res.status(403).json({ error: 'Cannot remove a platform Super Admin' });
+        }
+
+        await prisma.$transaction(async (tx) => {
+            await clearUserReferences(tx, targetUserId, req.organizationId);
+
+            await tx.organizationMember.delete({
+                where: {
+                    organizationId_userId: {
+                        organizationId: req.organizationId,
+                        userId: targetUserId,
+                    },
+                },
+            });
+
+            const remainingMemberships = await tx.organizationMember.findMany({
+                where: { userId: targetUserId },
+                orderBy: { createdAt: 'asc' },
+                select: { organizationId: true },
+            });
+
+            if (remainingMemberships.length === 0) {
+                await clearUserReferences(tx, targetUserId);
+                await tx.user.delete({
+                    where: { id: targetUserId },
+                });
+            } else if (membership.user?.currentOrganizationId === req.organizationId) {
+                await tx.user.update({
+                    where: { id: targetUserId },
+                    data: { currentOrganizationId: remainingMemberships[0].organizationId },
+                });
+            }
+        });
+
+        return res.json({ success: true, deletedUserId: targetUserId });
+    } catch (error) {
+        console.error('[LeadFlow Team Delete] Error:', error);
+        return res.status(500).json({ error: 'Failed to remove team member' });
     }
 });
 
@@ -1018,8 +1230,78 @@ function formatOrganizationSettingsResponse(org) {
 }
 
 // ============================================================================
-// ORGANIZATIONS — SUPER_ADMIN workspace switcher list only
+// ORGANIZATIONS — SUPER_ADMIN workspace switcher & atomic onboarding
 // ============================================================================
+const ALLOWED_BUSINESS_TYPES = ['ECOMMERCE', 'CLINIC', 'REAL_ESTATE', 'GENERAL'];
+
+function buildVerticalAgentDefaults(businessType, orgName) {
+    const safeName = orgName || 'this business';
+    switch (businessType) {
+        case 'ECOMMERCE':
+            return {
+                enabledTools: ['search_kb', 'lookup_products', 'create_order_draft'],
+                systemPrompt: `You are the AI Sales & Support Specialist for ${safeName}. Reply politely in the customer's language (English or Egyptian Arabic), look up real catalog prices with lookup_products, and confirm size, quantity, phone, and shipping address before calling create_order_draft.`,
+                escalationRules:
+                    'Escalate immediately on refund disputes, damaged items, payment issues, or explicit requests for a human manager.',
+            };
+        case 'CLINIC':
+            return {
+                enabledTools: ['search_kb', 'check_available_slots', 'book_appointment'],
+                systemPrompt: `You are the Patient & Appointment Coordinator for ${safeName}. Help patients understand services using search_kb, inspect open slots with check_available_slots, and collect full name, phone number, service, and preferred slot before calling book_appointment.`,
+                escalationRules:
+                    'Escalate immediately for medical emergencies, severe pain, post-procedure complications, or requests for a doctor/manager.',
+            };
+        case 'REAL_ESTATE':
+            return {
+                enabledTools: ['search_kb', 'check_available_slots', 'book_appointment'],
+                systemPrompt: `You are the Property Advisory Assistant for ${safeName}. Answer unit/project inquiries accurately from search_kb, check viewing availability with check_available_slots, and confirm client name, phone, property interest, and time before booking a viewing.`,
+                escalationRules:
+                    'Escalate immediately for contract/legal negotiations, custom payment terms, complaints, or senior broker requests.',
+            };
+        case 'GENERAL':
+        default:
+            return {
+                enabledTools: ['search_kb', 'check_available_slots', 'book_appointment'],
+                systemPrompt: `You are the AI Customer & Booking Concierge for ${safeName}. Answer questions accurately from search_kb, check availability when scheduling is requested, and capture full contact details clearly before confirming any booking.`,
+                escalationRules:
+                    'Escalate immediately on billing disputes, urgent complaints, custom enterprise pricing, or requests to speak with a manager.',
+            };
+    }
+}
+
+function validateOnboardingAccount(rawAccount, label) {
+    if (!rawAccount || typeof rawAccount !== 'object') {
+        return { error: `${label} details are required` };
+    }
+    const name = String(rawAccount.name ?? rawAccount.displayName ?? '').trim();
+    const email = String(rawAccount.email || '').trim().toLowerCase();
+    const password = String(rawAccount.password || '');
+    const requestedRole = String(rawAccount.role || '').trim().toUpperCase();
+
+    if (requestedRole === 'SUPER_ADMIN') {
+        return { error: 'Cannot assign SUPER_ADMIN role during onboarding' };
+    }
+    if (!name) {
+        return { error: `${label} name is required` };
+    }
+    if (!EMAIL_FORMAT_REGEX.test(email)) {
+        return { error: `A valid ${label} email address is required` };
+    }
+    if (password.length < 8) {
+        return { error: `${label} password must be at least 8 characters` };
+    }
+
+    return { name, email, password };
+}
+
+function slugifyOrganizationName(rawValue) {
+    const cleaned = String(rawValue || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+    return cleaned || 'org';
+}
+
 router.get('/organizations', requireSuperAdmin, async (req, res) => {
     try {
         const organizations = await prisma.organization.findMany({
@@ -1040,6 +1322,182 @@ router.get('/organizations', requireSuperAdmin, async (req, res) => {
     } catch (error) {
         console.error('[LeadFlow Organizations] Error:', error);
         return res.status(500).json({ error: 'Failed to fetch organizations' });
+    }
+});
+
+router.post('/organizations', requireSuperAdmin, async (req, res) => {
+    try {
+        const { name, slug, businessType, owner, salesRep } = req.body || {};
+
+        const orgName = String(name || '').trim();
+        if (!orgName) {
+            return res.status(400).json({ error: 'Business name is required' });
+        }
+
+        const normalizedType = String(businessType || 'GENERAL').trim().toUpperCase();
+        if (!ALLOWED_BUSINESS_TYPES.includes(normalizedType)) {
+            return res.status(400).json({
+                error: `Invalid businessType. Allowed values: ${ALLOWED_BUSINESS_TYPES.join(', ')}`,
+            });
+        }
+
+        const validatedOwner = validateOnboardingAccount(owner, 'Owner');
+        if (validatedOwner.error) {
+            return res.status(400).json({ error: validatedOwner.error });
+        }
+
+        const validatedSales = validateOnboardingAccount(salesRep, 'Sales Rep');
+        if (validatedSales.error) {
+            return res.status(400).json({ error: validatedSales.error });
+        }
+
+        if (validatedOwner.email === validatedSales.email) {
+            return res.status(400).json({
+                error: 'Owner and Sales Rep must use different email addresses',
+            });
+        }
+
+        const existingEmails = await prisma.user.findMany({
+            where: { email: { in: [validatedOwner.email, validatedSales.email] } },
+            select: { email: true },
+        });
+        if (existingEmails.length > 0) {
+            return res.status(409).json({
+                error: `Email already in use: ${existingEmails.map((u) => u.email).join(', ')}`,
+            });
+        }
+
+        const hasCustomSlug = typeof slug === 'string' && slug.trim().length > 0;
+        const baseSlug = slugifyOrganizationName(hasCustomSlug ? slug : orgName);
+        let finalSlug = baseSlug;
+
+        if (hasCustomSlug) {
+            const slugMatch = await prisma.organization.findUnique({
+                where: { slug: finalSlug },
+                select: { id: true },
+            });
+            if (slugMatch) {
+                return res.status(409).json({ error: 'Organization slug already exists' });
+            }
+        } else {
+            for (let attempt = 0; attempt < 5; attempt++) {
+                const slugMatch = await prisma.organization.findUnique({
+                    where: { slug: finalSlug },
+                    select: { id: true },
+                });
+                if (!slugMatch) break;
+                finalSlug = `${baseSlug}-${Math.random().toString(36).slice(2, 6)}`;
+            }
+        }
+
+        const verticalDefaults = buildVerticalAgentDefaults(normalizedType, orgName);
+        const [ownerPasswordHash, salesPasswordHash] = await Promise.all([
+            bcrypt.hash(validatedOwner.password, 10),
+            bcrypt.hash(validatedSales.password, 10),
+        ]);
+
+        const created = await prisma.$transaction(async (tx) => {
+            const organization = await tx.organization.create({
+                data: {
+                    name: orgName,
+                    slug: finalSlug,
+                    businessType: normalizedType,
+                    systemPrompt: verticalDefaults.systemPrompt,
+                    escalationRules: verticalDefaults.escalationRules,
+                    enabledTools: verticalDefaults.enabledTools,
+                    autonomyMode: 'autopilot',
+                    metaVerifyToken: 'leadflow_meta_verify_token',
+                    instagramApiHost: 'graph.facebook.com',
+                },
+                select: {
+                    id: true,
+                    name: true,
+                    slug: true,
+                    businessType: true,
+                    enabledTools: true,
+                },
+            });
+
+            const ownerUser = await tx.user.create({
+                data: {
+                    email: validatedOwner.email,
+                    displayName: validatedOwner.name,
+                    passwordHash: ownerPasswordHash,
+                    role: 'OWNER',
+                    active: true,
+                    currentOrganizationId: organization.id,
+                },
+                select: {
+                    id: true,
+                    email: true,
+                    displayName: true,
+                    role: true,
+                },
+            });
+
+            await tx.organizationMember.create({
+                data: {
+                    organizationId: organization.id,
+                    userId: ownerUser.id,
+                    role: 'OWNER',
+                },
+            });
+
+            const salesUser = await tx.user.create({
+                data: {
+                    email: validatedSales.email,
+                    displayName: validatedSales.name,
+                    passwordHash: salesPasswordHash,
+                    role: 'SALES_REP',
+                    active: true,
+                    currentOrganizationId: organization.id,
+                },
+                select: {
+                    id: true,
+                    email: true,
+                    displayName: true,
+                    role: true,
+                },
+            });
+
+            await tx.organizationMember.create({
+                data: {
+                    organizationId: organization.id,
+                    userId: salesUser.id,
+                    role: 'SALES_REP',
+                },
+            });
+
+            return { organization, ownerUser, salesUser };
+        });
+
+        return res.status(201).json({
+            organization: created.organization,
+            accounts: {
+                owner: {
+                    id: created.ownerUser.id,
+                    name: created.ownerUser.displayName,
+                    displayName: created.ownerUser.displayName,
+                    email: created.ownerUser.email,
+                    role: created.ownerUser.role,
+                },
+                salesRep: {
+                    id: created.salesUser.id,
+                    name: created.salesUser.displayName,
+                    displayName: created.salesUser.displayName,
+                    email: created.salesUser.email,
+                    role: created.salesUser.role,
+                },
+            },
+        });
+    } catch (error) {
+        if (error?.code === 'P2002') {
+            return res.status(409).json({
+                error: 'Duplicate organization slug or user email',
+            });
+        }
+        console.error('[LeadFlow Organization Create] Error:', error);
+        return res.status(500).json({ error: 'Failed to onboard organization' });
     }
 });
 

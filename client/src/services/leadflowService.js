@@ -393,19 +393,22 @@ const leadflowService = {
     processApproval: (id, status, reason, options = {}) =>
         api.put(`/leadflow/approvals/${id}`, { status, reason, ...options }).then(r => r.data),
 
-    // Team (Read-only)
-    getTeam: async () => {
-        try {
-            return await api.get('/leadflow/team').then(r => r.data);
-        } catch (e) {
-            const { data } = await supabase.from('users').select('id, displayName, email, role');
-            return data || [];
-        }
-    },
+    // Team (Tenant-scoped via Express RBAC)
+    getTeam: () =>
+        api.get('/leadflow/team').then(r => r.data),
 
-    // Organizations (Admin Workspace Switcher)
+    createTeamMember: (payload) =>
+        api.post('/leadflow/team', payload).then(r => r.data),
+
+    deleteTeamMember: (userId) =>
+        api.delete(`/leadflow/team/${encodeURIComponent(userId)}`).then(r => r.data),
+
+    // Organizations (SUPER_ADMIN Workspace Switcher & Onboarding)
     getOrganizations: () =>
         api.get('/leadflow/organizations').then(r => r.data),
+
+    createOrganization: (payload) =>
+        api.post('/leadflow/organizations', payload).then(r => r.data),
 
     // Settings (Reads allow Supabase fallback; writes go strictly through Express)
     getSettings: async () => {

@@ -205,6 +205,45 @@
     text-overflow: ellipsis;
 }
 
+.workspace-new-btn {
+    width: 100%;
+    margin-top: 6px;
+    padding: 6px 10px;
+    border-radius: 7px;
+    border: 1px dashed rgba(128, 91, 231, 0.45);
+    background: rgba(128, 91, 231, 0.08);
+    color: #B79FF8;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.workspace-new-btn:hover {
+    background: rgba(128, 91, 231, 0.16);
+    border-color: rgba(128, 91, 231, 0.8);
+}
+
+.workspace-dropdown-divider {
+    height: 1px;
+    background: var(--border-subtle);
+    margin: 6px 2px;
+}
+
+@keyframes lf-sidebar-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+.spin {
+    animation: lf-sidebar-spin 1s linear infinite;
+}
+
 /* =============== COMMAND BAR SEARCH =============== */
 
 .sidebar-search-container {
