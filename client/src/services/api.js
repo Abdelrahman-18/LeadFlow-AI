@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { getActiveOrganizationId, clearActiveOrganizationId } from '../utils/organization';
 
 /**
  * Validate that a cached token has a 3-segment JWT structure, is not a placeholder,
@@ -28,6 +29,7 @@ export function isValidStoredJwt(token) {
 export function clearStoredAuth() {
     localStorage.removeItem('token');
     localStorage.removeItem('user');
+    clearActiveOrganizationId();
 }
 
 const api = axios.create({
@@ -37,7 +39,7 @@ const api = axios.create({
     },
 });
 
-// Request interceptor — attach only valid JWTs; purge stale/placeholder tokens immediately
+// Request interceptor — attach valid JWT + active workspace header; purge stale tokens
 api.interceptors.request.use(
     (config) => {
         const token = localStorage.getItem('token');
@@ -47,6 +49,10 @@ api.interceptors.request.use(
             } else {
                 clearStoredAuth();
             }
+        }
+        const activeOrgId = getActiveOrganizationId();
+        if (activeOrgId) {
+            config.headers['x-organization-id'] = activeOrgId;
         }
         return config;
     },

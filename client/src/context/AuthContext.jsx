@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import authService from '../services/authService';
 import { isValidStoredJwt, clearStoredAuth } from '../services/api';
+import { clearActiveOrganizationId } from '../utils/organization';
 
 function readInitialAuthState() {
     const token = localStorage.getItem('token');
@@ -58,6 +59,9 @@ export const AuthProvider = ({ children }) => {
             .getMe()
             .then((freshUser) => {
                 if (!cancelled && freshUser) {
+                    if (String(freshUser.role || '').toUpperCase() !== 'ADMIN') {
+                        clearActiveOrganizationId();
+                    }
                     setUser(freshUser);
                     setIsAuthenticated(true);
                 }
@@ -78,6 +82,9 @@ export const AuthProvider = ({ children }) => {
     const login = async (username, password, twoFactorToken = null) => {
         const data = await authService.login(username, password, twoFactorToken);
         if (data.token && data.user) {
+            if (String(data.user.role || '').toUpperCase() !== 'ADMIN') {
+                clearActiveOrganizationId();
+            }
             setUser(data.user);
             setIsAuthenticated(true);
         }

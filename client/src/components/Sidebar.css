@@ -69,6 +69,142 @@
     line-height: 1.2;
 }
 
+/* =============== WORKSPACE SWITCHER =============== */
+
+.sidebar-workspace-container {
+    padding: 10px 16px 2px 16px;
+    position: relative;
+}
+
+.workspace-switcher-btn {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border-subtle);
+    background-color: var(--bg-secondary);
+    color: var(--text-primary);
+    cursor: pointer;
+    text-align: left;
+    transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.workspace-switcher-btn:hover {
+    border-color: var(--primary-purple);
+    background-color: var(--bg-hover-surface);
+}
+
+.workspace-switcher-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1;
+}
+
+.workspace-icon {
+    color: #9B7DF0;
+    flex-shrink: 0;
+}
+
+.workspace-text-group {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: 2px;
+}
+
+.workspace-name {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.workspace-pill {
+    display: inline-block;
+    width: fit-content;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+    text-transform: uppercase;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: rgba(128, 91, 231, 0.16);
+    color: #B79FF8;
+}
+
+.workspace-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1050;
+}
+
+.workspace-dropdown {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 16px;
+    right: 16px;
+    background-color: var(--bg-component);
+    border: 1px solid var(--border-subtle);
+    border-radius: 10px;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+    padding: 6px;
+    z-index: 1060;
+    max-height: 240px;
+    overflow-y: auto;
+}
+
+.workspace-dropdown-header {
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    color: var(--text-muted);
+    padding: 4px 8px 6px 8px;
+}
+
+.workspace-option {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-primary);
+    cursor: pointer;
+    text-align: left;
+    transition: background-color 0.15s ease;
+}
+
+.workspace-option:hover,
+.workspace-option.selected {
+    background-color: var(--bg-hover-surface);
+}
+
+.workspace-option-info {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+
+.workspace-option-name {
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 /* =============== COMMAND BAR SEARCH =============== */
 
 .sidebar-search-container {

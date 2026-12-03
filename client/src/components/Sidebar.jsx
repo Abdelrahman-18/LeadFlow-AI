@@ -3,11 +3,13 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../context/AuthContext';
 import LanguageSwitcher from './LanguageSwitcher';
+import leadflowService from '../services/leadflowService';
+import { getActiveOrganizationId, setActiveOrganizationId } from '../utils/organization';
 import {
     LayoutDashboard, MessageSquare, TrendingUp, Brain,
     BookOpen, CheckSquare, Puzzle, Settings,
     LogOut, Sun, Moon, Search,
-    ChevronLeft, ChevronRight, Menu, Bot
+    ChevronLeft, Menu, Bot, Building2, ChevronsUpDown, Check
 } from 'lucide-react';
 import './Sidebar.css';
 
@@ -18,6 +20,8 @@ const Sidebar = ({ isSidebarCollapsed: controlledCollapsed, onToggleSidebar, isM
     const { user, logout } = useAuth();
     const [searchQuery, setSearchQuery] = useState('');
     const [isSearchOpen, setIsSearchOpen] = useState(false);
+    const [organizations, setOrganizations] = useState([]);
+    const [isOrgMenuOpen, setIsOrgMenuOpen] = useState(false);
 
     // Support both controlled prop from AppLayout and standalone internal state
     const [internalCollapsed, setInternalCollapsed] = useState(false);
@@ -61,6 +65,43 @@ const Sidebar = ({ isSidebarCollapsed: controlledCollapsed, onToggleSidebar, isM
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
     }, [isSidebarCollapsed, onToggleSidebar]);
+
+    useEffect(() => {
+        if (!user || String(user.role || '').toUpperCase() !== 'ADMIN') {
+            setOrganizations([]);
+            return;
+        }
+        let cancelled = false;
+        leadflowService
+            .getOrganizations()
+            .then((data) => {
+                if (cancelled) return;
+                const list = Array.isArray(data?.organizations)
+                    ? data.organizations
+                    : Array.isArray(data?.items)
+                    ? data.items
+                    : [];
+                setOrganizations(list);
+            })
+            .catch(() => {
+                if (!cancelled) setOrganizations([]);
+            });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [user?.id, user?.role]);
+
+    const activeOrgId = getActiveOrganizationId(user);
+    const activeOrg =
+        organizations.find((o) => o.id === activeOrgId) || organizations[0] || null;
+
+    const handleSelectWorkspace = (orgId) => {
+        setIsOrgMenuOpen(false);
+        if (!orgId || orgId === activeOrgId) return;
+        setActiveOrganizationId(orgId);
+        window.location.reload();
+    };
 
     const toggleTheme = () => {
         setTheme(prev => prev === 'dark' ? 'light' : 'dark');
@@ -148,6 +189,60 @@ const Sidebar = ({ isSidebarCollapsed: controlledCollapsed, onToggleSidebar, isM
                     {isSidebarCollapsed ? <Menu size={18} /> : <ChevronLeft size={18} />}
                 </button>
             </div>
+
+            {/* Admin Workspace Switcher (hidden if collapsed or <= 1 org) */}
+            {!isSidebarCollapsed && organizations.length > 1 && activeOrg && (
+                <div className="sidebar-workspace-container">
+                    <button
+                        type="button"
+                        className="workspace-switcher-btn"
+                        onClick={() => setIsOrgMenuOpen((prev) => !prev)}
+                        title="Switch Active Organization"
+                    >
+                        <div className="workspace-switcher-meta">
+                            <Building2 size={14} className="workspace-icon" />
+                            <div className="workspace-text-group">
+                                <div className="workspace-name">{activeOrg.name}</div>
+                                <span className="workspace-pill">
+                                    {activeOrg.businessType || 'GENERAL'}
+                                </span>
+                            </div>
+                        </div>
+                        <ChevronsUpDown size={14} style={{ color: 'var(--text-secondary)', flexShrink: 0 }} />
+                    </button>
+
+                    {isOrgMenuOpen && (
+                        <>
+                            <div
+                                className="workspace-backdrop"
+                                onClick={() => setIsOrgMenuOpen(false)}
+                            />
+                            <div className="workspace-dropdown" role="listbox" aria-label="Workspaces">
+                                <div className="workspace-dropdown-header">Switch Workspace</div>
+                                {organizations.map((org) => {
+                                    const selected = org.id === activeOrg.id;
+                                    return (
+                                        <button
+                                            key={org.id}
+                                            type="button"
+                                            className={`workspace-option ${selected ? 'selected' : ''}`}
+                                            onClick={() => handleSelectWorkspace(org.id)}
+                                        >
+                                            <div className="workspace-option-info">
+                                                <div className="workspace-option-name">{org.name}</div>
+                                                <span className="workspace-pill">
+                                                    {org.businessType || 'GENERAL'}
+                                                </span>
+                                            </div>
+                                            {selected && <Check size={14} style={{ color: '#34D399', flexShrink: 0 }} />}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </>
+                    )}
+                </div>
+            )}
 
             {/* Search (hidden when collapsed) */}
             {!isSidebarCollapsed && (

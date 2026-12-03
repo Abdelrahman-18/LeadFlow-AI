@@ -1,29 +1,79 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
-import { User, Mail, Globe, Moon, Sun, Bell, Shield, Key, ArrowLeft, Save, CheckCircle } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import leadflowService from '../services/leadflowService';
+import { getActiveOrganizationId } from '../utils/organization';
+import {
+    User, Mail, Globe, Moon, Sun, Bell, Shield, Key,
+    ArrowLeft, Save, CheckCircle, Bot, Wrench, AlertCircle, Loader2
+} from 'lucide-react';
 
-const SectionCard = ({ icon: Icon, title, children }) => (
+const BUSINESS_TYPES = [
+    { value: 'ECOMMERCE', label: 'E-Commerce & Retail Store' },
+    { value: 'CLINIC', label: 'Medical / Dental Clinic' },
+    { value: 'REAL_ESTATE', label: 'Real Estate & Property' },
+    { value: 'GENERAL', label: 'General Business' },
+];
+
+const AVAILABLE_TOOLS = [
+    {
+        id: 'search_kb',
+        label: 'Knowledge Base RAG Search',
+        description: 'Search pgvector store documents for pricing, policies, and FAQs.',
+    },
+    {
+        id: 'lookup_products',
+        label: 'Catalog & Pricing Lookup',
+        description: 'Query live product/pricing records matching the customer inquiry.',
+    },
+    {
+        id: 'create_order_draft',
+        label: 'E-Commerce Order Draft Capture',
+        description: 'Create pending order drafts & revenue opportunities after customer confirmation.',
+    },
+    {
+        id: 'check_available_slots',
+        label: 'Clinic/Service Slot Availability',
+        description: 'Inspect open appointment times while excluding already-booked slots.',
+    },
+    {
+        id: 'book_appointment',
+        label: 'Appointment Booking',
+        description: 'Confirm clinic bookings once name, phone, service, and slot are collected.',
+    },
+];
+
+const SectionCard = ({ icon: Icon, title, subtitle, children }) => (
     <div style={{
         padding: '24px', borderRadius: '14px', marginBottom: '16px',
         background: 'var(--bg-surface, #1E2025)',
         border: '1px solid var(--border-subtle, #2a2a2a)'
     }}>
         <div style={{
-            display: 'flex', alignItems: 'center', gap: '10px',
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px',
             marginBottom: '20px', paddingBottom: '14px',
-            borderBottom: '1px solid var(--border-subtle, #222)'
+            borderBottom: '1px solid var(--border-subtle, #222)', flexWrap: 'wrap'
         }}>
-            <div style={{
-                width: '32px', height: '32px', borderRadius: '8px',
-                background: 'rgba(128, 91, 231,0.12)',
-                display: 'flex', alignItems: 'center', justifyContent: 'center'
-            }}>
-                <Icon size={16} style={{ color: '#9B7DF0' }} />
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <div style={{
+                    width: '32px', height: '32px', borderRadius: '8px',
+                    background: 'rgba(128, 91, 231,0.12)',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center'
+                }}>
+                    <Icon size={16} style={{ color: '#9B7DF0' }} />
+                </div>
+                <div>
+                    <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 600, color: 'var(--text-primary, #F5F6FA)' }}>
+                        {title}
+                    </h3>
+                    {subtitle && (
+                        <div style={{ fontSize: '12px', color: 'var(--text-muted, #888)', marginTop: '2px' }}>
+                            {subtitle}
+                        </div>
+                    )}
+                </div>
             </div>
-            <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 600, color: 'var(--text-primary, #F5F6FA)' }}>
-                {title}
-            </h3>
         </div>
         {children}
     </div>
@@ -51,14 +101,17 @@ const FormInput = ({ label, value, onChange, placeholder, type = 'text', icon: I
                 color: 'var(--text-primary, #F5F6FA)', fontSize: '13px',
                 outline: 'none', boxSizing: 'border-box', transition: 'border-color 0.2s'
             }}
-            onFocus={(e) => e.currentTarget.style.borderColor = '#805BE7'}
-            onBlur={(e) => e.currentTarget.style.borderColor = 'var(--border-subtle, #333)'}
+            onFocus={(e) => { e.currentTarget.style.borderColor = '#805BE7'; }}
+            onBlur={(e) => { e.currentTarget.style.borderColor = 'var(--border-subtle, #333)'; }}
         />
     </div>
 );
 
 function SettingsPage() {
     const navigate = useNavigate();
+    const { user } = useAuth();
+    const activeOrgId = getActiveOrganizationId(user);
+
     const [settings, setSettings] = useState({
         displayName: '',
         email: '',
@@ -67,6 +120,18 @@ function SettingsPage() {
         notifications: true,
         twoFactor: false,
     });
+
+    const [agentConfig, setAgentConfig] = useState({
+        organizationName: '',
+        businessType: 'ECOMMERCE',
+        systemPrompt: '',
+        escalationRules: '',
+        enabledTools: ['search_kb'],
+    });
+    const [loadingAgent, setLoadingAgent] = useState(true);
+    const [savingAgent, setSavingAgent] = useState(false);
+    const [agentSuccess, setAgentSuccess] = useState(false);
+    const [agentError, setAgentError] = useState(null);
 
     const [saving, setSaving] = useState(false);
     const [savedSuccess, setSavedSuccess] = useState(false);
@@ -93,9 +158,9 @@ function SettingsPage() {
                         language
                     }));
                 } else {
-                    const user = localStorage.getItem('user');
-                    if (user) {
-                        const parsed = JSON.parse(user);
+                    const userStr = localStorage.getItem('user');
+                    if (userStr) {
+                        const parsed = JSON.parse(userStr);
                         setSettings(prev => ({
                             ...prev,
                             displayName: parsed.displayName || parsed.name || '',
@@ -113,6 +178,42 @@ function SettingsPage() {
         loadProfile();
     }, []);
 
+    // Fetch workspace AI Agent & Action Gateway configuration from Express
+    useEffect(() => {
+        let cancelled = false;
+        setLoadingAgent(true);
+        setAgentError(null);
+
+        leadflowService
+            .getSettings()
+            .then((data) => {
+                if (cancelled || !data) return;
+                setAgentConfig({
+                    organizationName: data.name || '',
+                    businessType: data.businessType || 'ECOMMERCE',
+                    systemPrompt: data.systemPrompt || '',
+                    escalationRules: data.escalationRules || '',
+                    enabledTools: Array.isArray(data.enabledTools) ? data.enabledTools : ['search_kb'],
+                });
+            })
+            .catch((err) => {
+                if (!cancelled) {
+                    setAgentError(
+                        err?.response?.data?.error ||
+                            err?.message ||
+                            'Failed to load AI Agent configuration.'
+                    );
+                }
+            })
+            .finally(() => {
+                if (!cancelled) setLoadingAgent(false);
+            });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [activeOrgId]);
+
     const applyTheme = (theme) => {
         document.documentElement.setAttribute('data-theme', theme);
         localStorage.setItem('theme', theme);
@@ -124,6 +225,50 @@ function SettingsPage() {
         applyTheme(newTheme);
     };
 
+    const handleToggleTool = (toolId) => {
+        setAgentConfig((prev) => {
+            const exists = prev.enabledTools.includes(toolId);
+            const nextTools = exists
+                ? prev.enabledTools.filter((t) => t !== toolId)
+                : [...prev.enabledTools, toolId];
+            return { ...prev, enabledTools: nextTools };
+        });
+    };
+
+    const handleSaveAgentConfig = async () => {
+        setSavingAgent(true);
+        setAgentSuccess(false);
+        setAgentError(null);
+
+        try {
+            const updated = await leadflowService.updateSettings({
+                businessType: agentConfig.businessType,
+                systemPrompt: agentConfig.systemPrompt,
+                escalationRules: agentConfig.escalationRules,
+                enabledTools: agentConfig.enabledTools,
+            });
+            setAgentConfig((prev) => ({
+                ...prev,
+                businessType: updated.businessType || prev.businessType,
+                systemPrompt: updated.systemPrompt ?? prev.systemPrompt,
+                escalationRules: updated.escalationRules ?? prev.escalationRules,
+                enabledTools: Array.isArray(updated.enabledTools)
+                    ? updated.enabledTools
+                    : prev.enabledTools,
+            }));
+            setAgentSuccess(true);
+            setTimeout(() => setAgentSuccess(false), 3500);
+        } catch (err) {
+            setAgentError(
+                err?.response?.data?.error ||
+                    err?.message ||
+                    'Failed to save AI Agent configuration.'
+            );
+        } finally {
+            setSavingAgent(false);
+        }
+    };
+
     const handleSave = async () => {
         setSaving(true);
         setSavedSuccess(false);
@@ -132,7 +277,6 @@ function SettingsPage() {
             localStorage.setItem('language', settings.language);
             applyTheme(settings.theme);
 
-            // Update user in Supabase users table
             const { error } = await supabase
                 .from('users')
                 .update({
@@ -146,7 +290,6 @@ function SettingsPage() {
                 console.warn('Supabase profile update warning:', error);
             }
 
-            // Update local user object
             const userStr = localStorage.getItem('user');
             if (userStr) {
                 try {
@@ -157,7 +300,7 @@ function SettingsPage() {
                         name: settings.displayName,
                         email: settings.email
                     }));
-                } catch (e) {}
+                } catch {}
             }
 
             setSavedSuccess(true);
@@ -198,11 +341,11 @@ function SettingsPage() {
     );
 
     return (
-        <div style={{ padding: '24px 32px', maxWidth: '800px', margin: '0 auto' }}>
+        <div style={{ padding: '24px 32px', maxWidth: '840px', margin: '0 auto' }}>
             {/* Header */}
             <div style={{ marginBottom: '24px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '20px', marginBottom: '6px' }}>
-                    <button onClick={() => navigate(-1)} style={{
+                    <button type="button" onClick={() => navigate(-1)} style={{
                         padding: '6px', borderRadius: '8px', border: '1px solid var(--border-subtle, #333)',
                         background: 'transparent', color: 'var(--text-muted, #888)', cursor: 'pointer',
                         display: 'flex', alignItems: 'center', justifyContent: 'center'
@@ -210,10 +353,18 @@ function SettingsPage() {
                         <ArrowLeft size={16} />
                     </button>
                     <div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                             <h1 style={{ margin: 0, fontSize: '22px', fontWeight: 700, color: 'var(--text-primary, #F5F6FA)' }}>
                                 Settings
                             </h1>
+                            {agentConfig.organizationName && (
+                                <span style={{
+                                    fontSize: '11px', padding: '3px 8px', borderRadius: '6px',
+                                    background: 'rgba(128,91,231,0.14)', color: '#B79FF8', fontWeight: 600
+                                }}>
+                                    {agentConfig.organizationName}
+                                </span>
+                            )}
                             <span style={{
                                 fontSize: '11px', padding: '3px 8px', borderRadius: '6px',
                                 background: 'rgba(52,211,153,0.12)', color: '#34D399', fontWeight: 600
@@ -222,11 +373,171 @@ function SettingsPage() {
                             </span>
                         </div>
                         <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: 'var(--text-muted, #888)' }}>
-                            Manage your account settings and preferences connected to Supabase
+                            Configure your workspace AI Agent persona, Action Gateway tools, and account preferences
                         </p>
                     </div>
                 </div>
             </div>
+
+            {/* AI Agent & Action Gateway Section */}
+            <SectionCard
+                icon={Bot}
+                title="AI Agent & Action Gateway"
+                subtitle="Controls live WF1 persona, escalation triggers, and permitted backend tools for this workspace"
+            >
+                {loadingAgent ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--text-muted, #888)', fontSize: '13px', padding: '12px 0' }}>
+                        <Loader2 className="spin" size={16} /> Loading workspace agent settings...
+                    </div>
+                ) : (
+                    <>
+                        {agentError && (
+                            <div style={{
+                                marginBottom: '14px', padding: '10px 12px', borderRadius: '8px',
+                                background: 'rgba(239, 68, 68, 0.12)', border: '1px solid rgba(239, 68, 68, 0.35)',
+                                color: '#FCA5A5', fontSize: '12px', display: 'flex', alignItems: 'center', gap: '8px'
+                            }}>
+                                <AlertCircle size={14} /> {agentError}
+                            </div>
+                        )}
+
+                        <div style={{ marginBottom: '14px' }}>
+                            <label style={{
+                                display: 'block', fontSize: '12px', fontWeight: 600,
+                                color: 'var(--text-muted, #888)', marginBottom: '6px'
+                            }}>
+                                Business Vertical
+                            </label>
+                            <select
+                                value={agentConfig.businessType}
+                                onChange={(e) => setAgentConfig((p) => ({ ...p, businessType: e.target.value }))}
+                                style={{
+                                    width: '100%', padding: '10px 14px', borderRadius: '10px',
+                                    border: '1px solid var(--border-subtle, #333)',
+                                    background: 'var(--bg-input, #262626)',
+                                    color: 'var(--text-primary, #F5F6FA)', fontSize: '13px', outline: 'none'
+                                }}
+                            >
+                                {BUSINESS_TYPES.map((bt) => (
+                                    <option key={bt.value} value={bt.value}>
+                                        {bt.label} ({bt.value})
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+
+                        <div style={{ marginBottom: '14px' }}>
+                            <label style={{
+                                display: 'block', fontSize: '12px', fontWeight: 600,
+                                color: 'var(--text-muted, #888)', marginBottom: '6px'
+                            }}>
+                                System Prompt & Tone
+                            </label>
+                            <textarea
+                                rows={4}
+                                value={agentConfig.systemPrompt}
+                                onChange={(e) => setAgentConfig((p) => ({ ...p, systemPrompt: e.target.value }))}
+                                placeholder="Describe the assistant's role, language rules (e.g. English & Egyptian Arabic), pricing guidelines, and which details to collect before running an action."
+                                style={{
+                                    width: '100%', padding: '10px 14px', borderRadius: '10px',
+                                    border: '1px solid var(--border-subtle, #333)',
+                                    background: 'var(--bg-input, #262626)',
+                                    color: 'var(--text-primary, #F5F6FA)', fontSize: '13px',
+                                    lineHeight: 1.5, outline: 'none', boxSizing: 'border-box', resize: 'vertical'
+                                }}
+                            />
+                        </div>
+
+                        <div style={{ marginBottom: '18px' }}>
+                            <label style={{
+                                display: 'block', fontSize: '12px', fontWeight: 600,
+                                color: 'var(--text-muted, #888)', marginBottom: '6px'
+                            }}>
+                                Escalation Rules (when WF1 must pause AI & raise HIGH-risk alert)
+                            </label>
+                            <textarea
+                                rows={3}
+                                value={agentConfig.escalationRules}
+                                onChange={(e) => setAgentConfig((p) => ({ ...p, escalationRules: e.target.value }))}
+                                placeholder="e.g. Escalate immediately on refund disputes, damaged items, medical emergencies, or when the customer asks for a manager."
+                                style={{
+                                    width: '100%', padding: '10px 14px', borderRadius: '10px',
+                                    border: '1px solid var(--border-subtle, #333)',
+                                    background: 'var(--bg-input, #262626)',
+                                    color: 'var(--text-primary, #F5F6FA)', fontSize: '13px',
+                                    lineHeight: 1.5, outline: 'none', boxSizing: 'border-box', resize: 'vertical'
+                                }}
+                            />
+                        </div>
+
+                        <div style={{ marginBottom: '18px' }}>
+                            <label style={{
+                                display: 'flex', alignItems: 'center', gap: '6px',
+                                fontSize: '12px', fontWeight: 600, color: 'var(--text-muted, #888)', marginBottom: '10px'
+                            }}>
+                                <Wrench size={14} /> Enabled Action Tools
+                            </label>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '10px' }}>
+                                {AVAILABLE_TOOLS.map((tool) => {
+                                    const checked = agentConfig.enabledTools.includes(tool.id);
+                                    return (
+                                        <label
+                                            key={tool.id}
+                                            style={{
+                                                display: 'flex', alignItems: 'flex-start', gap: '10px',
+                                                padding: '12px', borderRadius: '10px', cursor: 'pointer',
+                                                background: checked ? 'rgba(128, 91, 231, 0.12)' : 'var(--bg-input, #262626)',
+                                                border: checked
+                                                    ? '1px solid rgba(128, 91, 231, 0.45)'
+                                                    : '1px solid var(--border-subtle, #333)',
+                                                transition: 'all 0.2s'
+                                            }}
+                                        >
+                                            <input
+                                                type="checkbox"
+                                                checked={checked}
+                                                onChange={() => handleToggleTool(tool.id)}
+                                                style={{ marginTop: '2px', accentColor: '#805BE7', cursor: 'pointer' }}
+                                            />
+                                            <div>
+                                                <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary, #F5F6FA)' }}>
+                                                    {tool.label}
+                                                </div>
+                                                <div style={{ fontSize: '11px', color: 'var(--text-muted, #888)', marginTop: '2px', lineHeight: 1.4 }}>
+                                                    <code>{tool.id}</code> — {tool.description}
+                                                </div>
+                                            </div>
+                                        </label>
+                                    );
+                                })}
+                            </div>
+                        </div>
+
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '12px' }}>
+                            {agentSuccess && (
+                                <span style={{ fontSize: '13px', color: '#34D399', display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 600 }}>
+                                    <CheckCircle size={15} /> Agent Configuration Saved!
+                                </span>
+                            )}
+                            <button
+                                type="button"
+                                onClick={handleSaveAgentConfig}
+                                disabled={savingAgent}
+                                style={{
+                                    padding: '10px 22px', borderRadius: '10px', border: 'none',
+                                    background: savingAgent ? 'rgba(128, 91, 231,0.35)' : 'var(--brand-gradient)',
+                                    color: '#fff', fontSize: '13px', fontWeight: 600,
+                                    cursor: savingAgent ? 'not-allowed' : 'pointer',
+                                    display: 'flex', alignItems: 'center', gap: '8px'
+                                }}
+                            >
+                                {savingAgent ? <Loader2 className="spin" size={15} /> : <Save size={15} />}
+                                {savingAgent ? 'Saving...' : 'Save Agent Configuration'}
+                            </button>
+                        </div>
+                    </>
+                )}
+            </SectionCard>
 
             {/* Profile Section */}
             <SectionCard icon={User} title="Profile Information">
@@ -249,7 +560,7 @@ function SettingsPage() {
                             Choose your preferred color scheme
                         </div>
                     </div>
-                    <button onClick={handleThemeToggle} style={{
+                    <button type="button" onClick={handleThemeToggle} style={{
                         padding: '8px 16px', borderRadius: '8px',
                         border: '1px solid var(--border-subtle, #333)',
                         background: 'var(--bg-input, #262626)',
@@ -304,7 +615,7 @@ function SettingsPage() {
                     checked={settings.twoFactor}
                     onChange={(e) => setSettings(p => ({ ...p, twoFactor: e.target.checked }))}
                 />
-                <button style={{
+                <button type="button" style={{
                     marginTop: '16px', padding: '10px 16px', borderRadius: '8px',
                     border: '1px solid var(--border-subtle, #333)',
                     background: 'transparent', color: 'var(--text-primary, #F5F6FA)',
@@ -315,14 +626,14 @@ function SettingsPage() {
                 </button>
             </SectionCard>
 
-            {/* Save Button */}
+            {/* Save Profile Settings Button */}
             <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '12px', marginTop: '8px' }}>
                 {savedSuccess && (
                     <span style={{ fontSize: '13px', color: '#34D399', display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 600 }}>
                         <CheckCircle size={16} /> Saved to Database!
                     </span>
                 )}
-                <button onClick={handleSave} disabled={saving} style={{
+                <button type="button" onClick={handleSave} disabled={saving} style={{
                     padding: '12px 28px', borderRadius: '10px', border: 'none',
                     background: saving ? 'rgba(128, 91, 231,0.3)' : 'var(--brand-gradient)',
                     color: '#fff', fontSize: '14px', fontWeight: 600,
@@ -333,6 +644,11 @@ function SettingsPage() {
                     <Save size={16} /> {saving ? 'Saving...' : 'Save Settings'}
                 </button>
             </div>
+
+            <style>{`
+                @keyframes lf-spin { to { transform: rotate(360deg); } }
+                .spin { animation: lf-spin 1s linear infinite; }
+            `}</style>
         </div>
     );
 }

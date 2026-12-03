@@ -403,6 +403,10 @@ const leadflowService = {
         }
     },
 
+    // Organizations (Admin Workspace Switcher)
+    getOrganizations: () =>
+        api.get('/leadflow/organizations').then(r => r.data),
+
     // Settings (Reads allow Supabase fallback; writes go strictly through Express)
     getSettings: async () => {
         try {
@@ -411,15 +415,28 @@ const leadflowService = {
             const orgId = getActiveOrganizationId();
             const { data } = await supabase
                 .from('organizations')
-                .select('settings')
+                .select(
+                    'id, name, slug, settings, businessType, systemPrompt, escalationRules, enabledTools, autonomyMode, metaVerifyToken, facebookPageId, whatsappPhoneNumberId, whatsappBusinessAccountId, whatsappFollowupTemplate, instagramAccountId, instagramApiHost'
+                )
                 .eq('id', orgId)
                 .single();
-            return data?.settings || {};
+            return data || {};
         }
     },
 
-    updateSettings: (settings) =>
-        api.put('/leadflow/settings', { settings }).then(r => r.data),
+    updateSettings: (payload) => {
+        const hasStructuredFields =
+            payload &&
+            typeof payload === 'object' &&
+            ['settings', 'businessType', 'systemPrompt', 'escalationRules', 'enabledTools', 'autonomyMode'].some(
+                (key) => Object.prototype.hasOwnProperty.call(payload, key)
+            );
+        const body = hasStructuredFields ? payload : { settings: payload || {} };
+        return api.put('/leadflow/settings', body).then(r => r.data);
+    },
+
+    updateChannelSettings: (payload) =>
+        api.put('/leadflow/settings/channels', payload || {}).then(r => r.data),
 
     // Owner AI Assistant (Express -> WF5)
     askAnalytics: (question, options = {}) => {
