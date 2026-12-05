@@ -89,7 +89,7 @@ function AnalyticsPage() {
     };
 
     return (
-        <div style={{ padding: '24px 32px', maxWidth: '940px', margin: '0 auto' }}>
+        <div className="lf-page-container" style={{ maxWidth: '940px', margin: '0 auto' }}>
             {/* Header */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '22px', gap: '16px', flexWrap: 'wrap' }}>
                 <div>
@@ -157,15 +157,15 @@ function AnalyticsPage() {
                         fontFamily: 'inherit', lineHeight: 1.5, boxSizing: 'border-box'
                     }}
                 />
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '4px 12px 4px 16px' }}>
-                    <div style={{ fontSize: '11px', color: 'var(--text-muted, #666)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', padding: '6px 12px 6px 14px' }}>
+                    <div style={{ fontSize: '11px', color: 'var(--text-muted, #666)', minWidth: 0, overflowWrap: 'anywhere', flex: '1 1 180px' }}>
                         Session: {sessionId} · Press Enter to ask
                     </div>
                     <button
                         onClick={() => handleAsk()}
                         disabled={!question.trim() || loading}
                         style={{
-                            padding: '8px 20px', borderRadius: '10px', border: 'none',
+                            padding: '8px 20px', minHeight: '42px', borderRadius: '10px', border: 'none', flexShrink: 0,
                             background: !question.trim() || loading
                                 ? 'rgba(128, 91, 231,0.3)' : 'var(--brand-gradient)',
                             color: '#fff', fontSize: '13px', fontWeight: 600,
@@ -200,16 +200,16 @@ function AnalyticsPage() {
                                 onClick={() => { setQuestion(item.text); inputRef.current?.focus(); }}
                                 style={{
                                     display: 'flex', alignItems: 'center', gap: '6px',
-                                    padding: '8px 14px', borderRadius: '10px',
+                                    padding: '8px 14px', minHeight: '40px', borderRadius: '10px',
                                     border: '1px solid var(--border-subtle, #333)',
                                     background: 'var(--bg-surface, #1E2025)',
                                     color: 'var(--text-muted, #888)',
-                                    fontSize: '12px', cursor: 'pointer',
+                                    fontSize: '12px', cursor: 'pointer', textAlign: 'left',
                                     transition: 'all 0.2s'
                                 }}
                             >
-                                <Icon size={14} />
-                                {item.text}
+                                <Icon size={14} style={{ flexShrink: 0 }} />
+                                <span>{item.text}</span>
                             </button>
                         );
                     })}
@@ -219,7 +219,7 @@ function AnalyticsPage() {
             {/* Structured WF5 Response */}
             {response && (
                 <div style={{
-                    borderRadius: '16px', padding: '24px',
+                    borderRadius: '16px', padding: '18px', minWidth: 0, overflowWrap: 'anywhere',
                     background: 'var(--bg-surface, #1E2025)',
                     border: '1px solid var(--border-subtle, #2a2a2a)'
                 }}>

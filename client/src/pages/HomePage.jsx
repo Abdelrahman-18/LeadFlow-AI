@@ -1039,6 +1039,14 @@ function HomePage() {
                         grid-template-columns: minmax(0, 1fr);
                     }
                 }
+                @media (max-width: 768px) {
+                    .lf-time-filter-btn {
+                        min-height: 40px;
+                    }
+                    .lf-time-dropdown-item {
+                        min-height: 40px;
+                    }
+                }
                 @media (max-width: 640px) {
                     .lf-home-container {
                         padding: 0 0 16px;
@@ -1046,6 +1054,11 @@ function HomePage() {
                     .lf-header-row {
                         flex-direction: column;
                         align-items: flex-start;
+                    }
+                    .lf-time-dropdown-menu {
+                        left: 0;
+                        right: auto;
+                        max-width: calc(100vw - 32px);
                     }
                     .lf-metric-grid {
                         grid-template-columns: minmax(0, 1fr);

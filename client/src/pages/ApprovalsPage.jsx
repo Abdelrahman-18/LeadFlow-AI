@@ -425,9 +425,9 @@ function ApprovalsPage() {
     const filters = ['ALL', 'PENDING', 'APPROVED', 'REJECTED'];
 
     return (
-        <div style={{ padding: '24px 32px', maxWidth: '1100px', margin: '0 auto' }}>
+        <div className="lf-page-container" style={{ maxWidth: '1100px', margin: '0 auto' }}>
             {/* Header */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '24px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px', marginBottom: '24px' }}>
                 <div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '6px' }}>
                         <div style={{
@@ -456,7 +456,7 @@ function ApprovalsPage() {
                 <button
                     onClick={() => fetchApprovals()}
                     style={{
-                        padding: '8px 16px', borderRadius: '8px', border: '1px solid var(--border-subtle, #333)',
+                        padding: '8px 16px', minHeight: '40px', borderRadius: '8px', border: '1px solid var(--border-subtle, #333)',
                         background: 'transparent', color: 'var(--text-muted, #888)', fontSize: '12px',
                         fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px'
                     }}
@@ -563,13 +563,13 @@ function ApprovalsPage() {
                                         </div>
                                     )}
 
-                                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                                    <div style={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: '8px' }}>
                                         <button
                                             type="button"
                                             onClick={() => setEditingDraftId(isEditing ? null : draft.id)}
                                             disabled={isSending}
                                             style={{
-                                                padding: '7px 14px', borderRadius: '8px',
+                                                padding: '8px 14px', minHeight: '40px', borderRadius: '8px',
                                                 border: '1px solid var(--border-subtle, #333)',
                                                 background: 'transparent', color: 'var(--text-primary, #F5F6FA)',
                                                 fontSize: '12px', fontWeight: 600, cursor: 'pointer',
@@ -584,7 +584,7 @@ function ApprovalsPage() {
                                             onClick={() => handleApproveDraft(draft)}
                                             disabled={isSending || !currentText.trim()}
                                             style={{
-                                                padding: '7px 18px', borderRadius: '8px', border: 'none',
+                                                padding: '8px 18px', minHeight: '40px', borderRadius: '8px', border: 'none',
                                                 background: isSending ? 'rgba(52,211,153,0.3)' : 'linear-gradient(135deg, #10B981, #34D399)',
                                                 color: '#fff', fontSize: '12px', fontWeight: 600,
                                                 cursor: isSending ? 'not-allowed' : 'pointer',
@@ -603,13 +603,13 @@ function ApprovalsPage() {
             )}
 
             {/* Status Filters */}
-            <div style={{ display: 'flex', gap: '6px', marginBottom: '20px' }}>
+            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '20px' }}>
                 {filters.map((status) => (
                     <button
                         key={status}
                         onClick={() => setStatusFilter(status)}
                         style={{
-                            padding: '6px 16px', borderRadius: '16px', border: 'none',
+                            padding: '8px 16px', minHeight: '38px', borderRadius: '16px', border: 'none',
                             fontSize: '12px', fontWeight: 600, cursor: 'pointer',
                             background: statusFilter === status
                                 ? 'var(--brand-gradient)'
@@ -651,9 +651,9 @@ function ApprovalsPage() {
                                     : '1px solid var(--border-subtle, #2a2a2a)',
                                 transition: 'all 0.2s'
                             }}>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                                    <div style={{ flex: 1 }}>
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px' }}>
+                                    <div style={{ flex: '1 1 240px', minWidth: 0 }}>
+                                        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
                                             <span style={{
                                                 display: 'flex', alignItems: 'center', gap: '4px',
                                                 padding: '3px 10px', borderRadius: '10px', fontSize: '11px',
@@ -711,12 +711,12 @@ function ApprovalsPage() {
                                     </div>
 
                                     {approval.status === 'PENDING' && (
-                                        <div style={{ display: 'flex', gap: '8px', marginLeft: '20px' }}>
+                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
                                             <button
                                                 onClick={() => handleReject(approval.id)}
                                                 disabled={processing === approval.id}
                                                 style={{
-                                                    padding: '8px 16px', borderRadius: '8px', border: '1px solid rgba(239,68,68,0.3)',
+                                                    padding: '8px 16px', minHeight: '40px', borderRadius: '8px', border: '1px solid rgba(239,68,68,0.3)',
                                                     background: 'transparent', color: '#EF4444', fontSize: '12px',
                                                     fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap'
                                                 }}
@@ -727,7 +727,7 @@ function ApprovalsPage() {
                                                 onClick={() => handleApprove(approval.id)}
                                                 disabled={processing === approval.id}
                                                 style={{
-                                                    padding: '8px 20px', borderRadius: '8px', border: 'none',
+                                                    padding: '8px 20px', minHeight: '40px', borderRadius: '8px', border: 'none',
                                                     background: processing === approval.id
                                                         ? 'rgba(52,211,153,0.3)' : 'linear-gradient(135deg, #10B981, #34D399)',
                                                     color: '#fff', fontSize: '12px', fontWeight: 600,
@@ -750,12 +750,13 @@ function ApprovalsPage() {
             {/* Reject Reason Modal */}
             {reasonModal && (
                 <div style={{
-                    position: 'fixed', inset: 0, zIndex: 1000,
+                    position: 'fixed', inset: 0, zIndex: 1300, padding: '12px',
                     display: 'flex', alignItems: 'center', justifyContent: 'center',
                     background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)'
                 }} onClick={() => setReasonModal(null)}>
-                    <div style={{
-                        width: '400px', padding: '24px', borderRadius: '16px',
+                    <div className="lf-modal-panel" style={{
+                        width: '100%', maxWidth: '420px', maxHeight: '90dvh', overflowY: 'auto',
+                        padding: '20px', borderRadius: '16px',
                         background: 'var(--bg-surface, #1E2025)',
                         border: '1px solid var(--border-subtle, #333)'
                     }} onClick={(e) => e.stopPropagation()}>
@@ -776,10 +777,10 @@ function ApprovalsPage() {
                                 boxSizing: 'border-box', fontFamily: 'inherit'
                             }}
                         />
-                        <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', marginTop: '16px' }}>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'flex-end', marginTop: '16px' }}>
                             <button onClick={() => setReasonModal(null)}
                                 style={{
-                                    padding: '8px 16px', borderRadius: '8px',
+                                    padding: '8px 16px', minHeight: '40px', borderRadius: '8px',
                                     border: '1px solid var(--border-subtle, #333)',
                                     background: 'transparent', color: 'var(--text-muted, #888)',
                                     fontSize: '12px', fontWeight: 600, cursor: 'pointer'
@@ -788,7 +789,7 @@ function ApprovalsPage() {
                             </button>
                             <button onClick={confirmReject}
                                 style={{
-                                    padding: '8px 20px', borderRadius: '8px', border: 'none',
+                                    padding: '8px 20px', minHeight: '40px', borderRadius: '8px', border: 'none',
                                     background: '#EF4444', color: '#fff',
                                     fontSize: '12px', fontWeight: 600, cursor: 'pointer'
                                 }}>

@@ -149,7 +149,7 @@ function OpportunitiesPage() {
     const stages = ['ALL', 'OPEN', 'IN_PROGRESS', 'WON', 'LOST'];
 
     return (
-        <div style={{ padding: '24px 32px', maxWidth: '1200px', margin: '0 auto' }}>
+        <div className="lf-page-container" style={{ maxWidth: '1200px', margin: '0 auto' }}>
             {/* Header */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '28px' }}>
                 <div>
@@ -173,7 +173,7 @@ function OpportunitiesPage() {
 
             {/* Summary Cards */}
             <div style={{
-                display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+                display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(200px, 100%), 1fr))',
                 gap: '16px', marginBottom: '24px'
             }}>
                 <div style={{
@@ -219,7 +219,7 @@ function OpportunitiesPage() {
                         key={stage}
                         onClick={() => setStageFilter(stage)}
                         style={{
-                            padding: '6px 16px', borderRadius: '16px', border: 'none',
+                            padding: '8px 16px', minHeight: '38px', borderRadius: '16px', border: 'none',
                             fontSize: '12px', fontWeight: 600, cursor: 'pointer',
                             background: stageFilter === stage
                                 ? 'var(--brand-gradient)'
@@ -275,7 +275,8 @@ function OpportunitiesPage() {
                     border: '1px solid var(--border-subtle, #2a2a2a)',
                     background: 'var(--bg-surface, #1E2025)'
                 }}>
-                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
+                    <div className="lf-table-scroll">
+                        <table style={{ width: '100%', minWidth: '640px', borderCollapse: 'collapse', fontSize: '13px' }}>
                         <thead>
                             <tr style={{ borderBottom: '1px solid var(--border-subtle, #2a2a2a)' }}>
                                 <th style={{ textAlign: 'left', padding: '14px 20px', fontSize: '11px', fontWeight: 600, color: 'var(--text-muted, #888)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Opportunity</th>
@@ -355,6 +356,7 @@ function OpportunitiesPage() {
                             ))}
                         </tbody>
                     </table>
+                    </div>
                 </div>
             )}
 

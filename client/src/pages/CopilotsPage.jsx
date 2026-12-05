@@ -3,7 +3,7 @@ import leadflowService from '../services/leadflowService';
 import AssistantResponsePanel from '../components/AssistantResponsePanel';
 import {
     Bot, Loader2, Sparkles, Lightbulb, Target, TrendingUp,
-    AlertTriangle, MessageSquare, History, RotateCcw
+    AlertTriangle, MessageSquare, History, RotateCcw, X, SlidersHorizontal
 } from 'lucide-react';
 
 const SUGGESTED_PROMPTS = [
@@ -51,6 +51,18 @@ function CopilotsPage() {
     const [showHistory, setShowHistory] = useState(false);
     const [history, setHistory] = useState([]);
     const [activeQuickAction, setActiveQuickAction] = useState(null);
+    const [isCompactView, setIsCompactView] = useState(() => (typeof window !== 'undefined' ? window.innerWidth <= 900 : false));
+    const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
+
+    useEffect(() => {
+        const handleResize = () => {
+            const compact = window.innerWidth <= 900;
+            setIsCompactView(compact);
+            if (!compact) setMobileToolsOpen(false);
+        };
+        window.addEventListener('resize', handleResize);
+        return () => window.removeEventListener('resize', handleResize);
+    }, []);
 
     useEffect(() => {
         const saved = localStorage.getItem('copilot_history');
@@ -181,9 +193,43 @@ function CopilotsPage() {
     };
 
     return (
-        <div style={{ display: 'flex', height: 'calc(100vh - 48px)', gap: 0 }}>
+        <div style={{
+            display: 'flex',
+            height: isCompactView ? 'calc(100dvh - 88px)' : 'calc(100dvh - 48px)',
+            gap: 0,
+            position: 'relative',
+            overflow: 'hidden',
+        }}>
+            {isCompactView && mobileToolsOpen && (
+                <div
+                    onClick={() => setMobileToolsOpen(false)}
+                    style={{
+                        position: 'fixed',
+                        inset: 0,
+                        zIndex: 1240,
+                        background: 'rgba(0, 0, 0, 0.6)',
+                        backdropFilter: 'blur(3px)',
+                    }}
+                />
+            )}
+
             {/* Left Panel - Tools & Context */}
-            <div style={{
+            <div style={isCompactView ? {
+                display: mobileToolsOpen ? 'flex' : 'none',
+                position: 'fixed',
+                top: 0,
+                left: 0,
+                bottom: 0,
+                width: 'min(320px, 86vw)',
+                zIndex: 1250,
+                paddingTop: 'env(safe-area-inset-top, 0px)',
+                paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+                boxShadow: '8px 0 32px rgba(0, 0, 0, 0.5)',
+                borderRight: '1px solid var(--border-subtle, #2a2a2a)',
+                flexDirection: 'column',
+                background: 'var(--bg-surface, #1E2025)',
+                overflowY: 'auto',
+            } : {
                 width: '320px', minWidth: '320px',
                 borderRight: '1px solid var(--border-subtle, #2a2a2a)',
                 display: 'flex', flexDirection: 'column',
@@ -192,7 +238,7 @@ function CopilotsPage() {
                 <div style={{
                     padding: '20px 20px 16px',
                     borderBottom: '1px solid var(--border-subtle, #2a2a2a)',
-                    display: 'flex', alignItems: 'center', justifyContent: 'space-between'
+                    display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px'
                 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                         <Sparkles size={16} color="#805BE7" />
@@ -200,19 +246,36 @@ function CopilotsPage() {
                             Sales Toolkit
                         </h2>
                     </div>
-                    <button
-                        onClick={() => setShowHistory(!showHistory)}
-                        style={{
-                            padding: '4px 8px', borderRadius: '6px', border: '1px solid var(--border-subtle, #333)',
-                            background: showHistory ? 'rgba(128, 91, 231,0.15)' : 'transparent',
-                            color: showHistory ? '#805BE7' : 'var(--text-muted, #888)',
-                            fontSize: '11px', fontWeight: 600, cursor: 'pointer',
-                            display: 'flex', alignItems: 'center', gap: '4px'
-                        }}
-                    >
-                        <History size={12} />
-                        History ({history.length})
-                    </button>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <button
+                            onClick={() => setShowHistory(!showHistory)}
+                            style={{
+                                padding: '6px 10px', minHeight: '34px', borderRadius: '6px', border: '1px solid var(--border-subtle, #333)',
+                                background: showHistory ? 'rgba(128, 91, 231,0.15)' : 'transparent',
+                                color: showHistory ? '#805BE7' : 'var(--text-muted, #888)',
+                                fontSize: '11px', fontWeight: 600, cursor: 'pointer',
+                                display: 'flex', alignItems: 'center', gap: '4px'
+                            }}
+                        >
+                            <History size={12} />
+                            History ({history.length})
+                        </button>
+                        {isCompactView && (
+                            <button
+                                type="button"
+                                onClick={() => setMobileToolsOpen(false)}
+                                aria-label="Close toolkit"
+                                style={{
+                                    width: '36px', height: '36px', borderRadius: '8px',
+                                    border: '1px solid var(--border-subtle, #333)',
+                                    background: 'transparent', color: 'var(--text-muted, #888)',
+                                    display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer',
+                                }}
+                            >
+                                <X size={16} />
+                            </button>
+                        )}
+                    </div>
                 </div>
 
                 {/* Quick Actions Grid */}
@@ -229,7 +292,7 @@ function CopilotsPage() {
                                 return (
                                     <button
                                         key={action.id}
-                                        onClick={() => handleQuickAction(action.id)}
+                                        onClick={() => { handleQuickAction(action.id); if (isCompactView) setMobileToolsOpen(false); }}
                                         style={{
                                             padding: '12px', borderRadius: '10px',
                                             border: isActive ? '1px solid #805BE7' : '1px solid var(--border-subtle, #333)',
@@ -261,7 +324,7 @@ function CopilotsPage() {
                                 history.map((item) => (
                                     <button
                                         key={item.id}
-                                        onClick={() => loadHistoryItem(item)}
+                                        onClick={() => { loadHistoryItem(item); if (isCompactView) setMobileToolsOpen(false); }}
                                         style={{
                                             width: '100%', padding: '12px', border: 'none',
                                             borderBottom: '1px solid var(--border-subtle, #222)',
@@ -291,7 +354,7 @@ function CopilotsPage() {
                         {SUGGESTED_PROMPTS.map((prompt, idx) => (
                             <button
                                 key={idx}
-                                onClick={() => handleSend(prompt)}
+                                onClick={() => { handleSend(prompt); if (isCompactView) setMobileToolsOpen(false); }}
                                 style={{
                                     padding: '10px 12px', borderRadius: '8px',
                                     border: '1px solid var(--border-subtle, #333)',
@@ -311,13 +374,30 @@ function CopilotsPage() {
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', background: 'var(--bg-page, #111214)', minWidth: 0 }}>
                 {/* Chat Header */}
                 <div style={{
-                    padding: '16px 24px', borderBottom: '1px solid var(--border-subtle, #2a2a2a)',
-                    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                    padding: isCompactView ? '12px 14px' : '16px 24px', borderBottom: '1px solid var(--border-subtle, #2a2a2a)',
+                    display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px',
                     background: 'var(--bg-surface, #1E2025)'
                 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+                        {isCompactView && (
+                            <button
+                                type="button"
+                                onClick={() => setMobileToolsOpen(true)}
+                                style={{
+                                    display: 'inline-flex', alignItems: 'center', gap: '6px',
+                                    padding: '8px 12px', minHeight: '40px', borderRadius: '8px',
+                                    border: '1px solid rgba(128, 91, 231, 0.35)',
+                                    background: 'rgba(128, 91, 231, 0.12)',
+                                    color: 'var(--text-primary, #F5F6FA)', fontSize: '12px', fontWeight: 600,
+                                    cursor: 'pointer', flexShrink: 0,
+                                }}
+                            >
+                                <SlidersHorizontal size={14} style={{ color: '#9B7DF0' }} />
+                                <span>Toolkit</span>
+                            </button>
+                        )}
                         <div style={{
-                            width: '36px', height: '36px', borderRadius: '10px',
+                            width: '36px', height: '36px', borderRadius: '10px', flexShrink: 0,
                             background: 'linear-gradient(135deg, #9B7DF0, #805BE7)',
                             display: 'flex', alignItems: 'center', justifyContent: 'center'
                         }}>
@@ -363,14 +443,15 @@ function CopilotsPage() {
                 </div>
 
                 {/* Messages */}
-                <div style={{ flex: 1, overflowY: 'auto', padding: '24px', maxWidth: '860px', margin: '0 auto', width: '100%', boxSizing: 'border-box' }}>
+                <div style={{ flex: 1, overflowY: 'auto', padding: isCompactView ? '14px' : '24px', maxWidth: '860px', margin: '0 auto', width: '100%', boxSizing: 'border-box' }}>
                     {messages.map((msg) => (
                         <div key={msg.id} style={{
                             display: 'flex', justifyContent: msg.sender === 'ai' ? 'flex-start' : 'flex-end',
                             marginBottom: '20px', animation: 'fadeIn 0.3s ease'
                         }}>
                             <div style={{
-                                maxWidth: '88%', padding: '16px 20px', borderRadius: '16px',
+                                maxWidth: isCompactView ? '94%' : '88%', padding: isCompactView ? '12px 14px' : '16px 20px', borderRadius: '16px',
+                                minWidth: 0, overflowWrap: 'anywhere', wordBreak: 'break-word',
                                 background: msg.sender === 'ai'
                                     ? 'var(--bg-surface, #1E2025)'
                                     : 'var(--brand-gradient)',
@@ -379,6 +460,7 @@ function CopilotsPage() {
                                 fontSize: '14px', lineHeight: 1.6,
                                 boxShadow: msg.sender === 'user' ? '0 4px 20px rgba(128, 91, 231,0.3)' : 'none',
                                 width: msg.sender === 'ai' && (msg.chart || msg.sql_executed) ? '100%' : 'auto',
+                                boxSizing: 'border-box',
                             }}>
                                 {msg.sender === 'ai' ? (
                                     <>
@@ -444,11 +526,11 @@ function CopilotsPage() {
 
                 {/* Input Area */}
                 <div style={{
-                    padding: '16px 24px', borderTop: '1px solid var(--border-subtle, #2a2a2a)',
+                    padding: isCompactView ? '10px 12px max(10px, env(safe-area-inset-bottom, 0px))' : '16px 24px', borderTop: '1px solid var(--border-subtle, #2a2a2a)',
                     background: 'var(--bg-surface, #1E2025)'
                 }}>
-                    <div style={{ display: 'flex', gap: '10px', maxWidth: '860px', margin: '0 auto' }}>
-                        <div style={{ flex: 1, position: 'relative' }}>
+                    <div style={{ display: 'flex', gap: '8px', maxWidth: '860px', margin: '0 auto', alignItems: 'center' }}>
+                        <div style={{ flex: 1, minWidth: 0, position: 'relative' }}>
                             <form onSubmit={(e) => { e.preventDefault(); handleSend(); }}>
                                 <input
                                     type="text"
@@ -457,7 +539,7 @@ function CopilotsPage() {
                                     placeholder="Ask about deals, leads, strategy, SQL analytics..."
                                     disabled={loading}
                                     style={{
-                                        width: '100%', padding: '12px 16px', borderRadius: '12px',
+                                        width: '100%', padding: '12px 14px', borderRadius: '12px',
                                         border: '1px solid var(--border-subtle, #333)',
                                         background: 'var(--bg-input, #262626)', color: 'var(--text-primary, #F5F6FA)',
                                         fontSize: '14px', outline: 'none', boxSizing: 'border-box'
@@ -470,13 +552,13 @@ function CopilotsPage() {
                             onClick={() => handleSend()}
                             disabled={loading || !input.trim()}
                             style={{
-                                padding: '12px 24px', borderRadius: '12px', border: 'none',
+                                padding: isCompactView ? '10px 14px' : '12px 24px', borderRadius: '12px', border: 'none',
                                 background: loading || !input.trim()
                                     ? 'rgba(128, 91, 231,0.4)'
                                     : 'var(--brand-gradient)',
                                 color: '#fff', fontSize: '14px', fontWeight: 600, cursor: loading ? 'not-allowed' : 'pointer',
                                 display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
-                                minWidth: '100px', transition: 'opacity 0.2s'
+                                minWidth: isCompactView ? '44px' : '100px', minHeight: '44px', flexShrink: 0, transition: 'opacity 0.2s'
                             }}
                         >
                             {loading ? <Loader2 className="spin" size={18} /> : <Sparkles size={18} />}

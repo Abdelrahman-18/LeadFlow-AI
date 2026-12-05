@@ -280,10 +280,10 @@ const Sidebar = ({ isSidebarCollapsed: controlledCollapsed, onToggleSidebar, isM
                     type="button"
                     className="sidebar-collapse-btn"
                     onClick={handleToggleCollapse}
-                    title={isSidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-                    aria-label={isSidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                    title={isSidebarCollapsed ? 'Expand sidebar' : (isMobile ? 'Close navigation menu' : 'Collapse sidebar')}
+                    aria-label={isSidebarCollapsed ? 'Expand sidebar' : (isMobile ? 'Close navigation menu' : 'Collapse sidebar')}
                 >
-                    {isSidebarCollapsed ? <Menu size={18} /> : <ChevronLeft size={18} />}
+                    {isSidebarCollapsed ? <Menu size={18} /> : (isMobile ? <X size={20} /> : <ChevronLeft size={18} />)}
                 </button>
             </div>
 
@@ -511,6 +511,7 @@ const Sidebar = ({ isSidebarCollapsed: controlledCollapsed, onToggleSidebar, isM
                         }}
                     >
                         <div
+                            className="lf-modal-panel"
                             role="dialog"
                             aria-modal="true"
                             aria-labelledby="onboard-business-title"
@@ -518,13 +519,13 @@ const Sidebar = ({ isSidebarCollapsed: controlledCollapsed, onToggleSidebar, isM
                             style={{
                                 width: '100%',
                                 maxWidth: '580px',
-                                maxHeight: '90vh',
+                                maxHeight: '90dvh',
                                 overflowY: 'auto',
                                 borderRadius: '16px',
                                 background: 'var(--bg-surface, #1E2025)',
                                 border: '1px solid var(--border-subtle, #2f323a)',
                                 boxShadow: '0 24px 60px rgba(0, 0, 0, 0.55)',
-                                padding: '24px',
+                                padding: '20px',
                                 color: 'var(--text-primary, #F5F6FA)',
                             }}
                         >
@@ -573,17 +574,20 @@ const Sidebar = ({ isSidebarCollapsed: controlledCollapsed, onToggleSidebar, isM
                                         background: 'transparent',
                                         border: '1px solid var(--border-subtle, #333)',
                                         borderRadius: '8px',
-                                        width: '30px',
-                                        height: '30px',
+                                        width: '40px',
+                                        height: '40px',
+                                        minWidth: '40px',
+                                        minHeight: '40px',
                                         display: 'flex',
                                         alignItems: 'center',
                                         justifyContent: 'center',
+                                        flexShrink: 0,
                                         color: 'var(--text-muted, #999)',
                                         cursor: onboardLoading ? 'not-allowed' : 'pointer',
                                     }}
                                     aria-label="Close modal"
                                 >
-                                    <X size={16} />
+                                    <X size={18} />
                                 </button>
                             </div>
 
@@ -641,7 +645,7 @@ const Sidebar = ({ isSidebarCollapsed: controlledCollapsed, onToggleSidebar, isM
                                         </div>
                                     </div>
 
-                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '18px' }}>
+                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(210px, 100%), 1fr))', gap: '10px', marginBottom: '18px' }}>
                                         <div
                                             style={{
                                                 padding: '12px',
@@ -680,12 +684,13 @@ const Sidebar = ({ isSidebarCollapsed: controlledCollapsed, onToggleSidebar, isM
                                         </div>
                                     </div>
 
-                                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+                                    <div style={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: '10px' }}>
                                         <button
                                             type="button"
                                             onClick={() => setIsOnboardModalOpen(false)}
                                             style={{
                                                 padding: '9px 16px',
+                                                minHeight: '42px',
                                                 borderRadius: '8px',
                                                 border: '1px solid var(--border-subtle, #333)',
                                                 background: 'transparent',
@@ -702,6 +707,7 @@ const Sidebar = ({ isSidebarCollapsed: controlledCollapsed, onToggleSidebar, isM
                                             onClick={() => handleSelectWorkspace(onboardResult.organization?.id)}
                                             style={{
                                                 padding: '9px 18px',
+                                                minHeight: '42px',
                                                 borderRadius: '8px',
                                                 border: 'none',
                                                 background: 'var(--brand-gradient)',
@@ -724,7 +730,7 @@ const Sidebar = ({ isSidebarCollapsed: controlledCollapsed, onToggleSidebar, isM
                                         <div style={{ fontSize: '12px', fontWeight: 700, color: '#B79FF8', marginBottom: '8px', textTransform: 'uppercase', letterSpacing: '0.4px' }}>
                                             1. Business Details
                                         </div>
-                                        <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: '10px' }}>
+                                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(210px, 100%), 1fr))', gap: '10px' }}>
                                             <div>
                                                 <label style={{ display: 'block', fontSize: '11px', color: 'var(--text-muted, #888)', marginBottom: '4px', fontWeight: 600 }}>
                                                     Business Name
@@ -773,7 +779,7 @@ const Sidebar = ({ isSidebarCollapsed: controlledCollapsed, onToggleSidebar, isM
                                         <div style={{ fontSize: '12px', fontWeight: 700, color: '#34D399', marginBottom: '8px', textTransform: 'uppercase', letterSpacing: '0.4px' }}>
                                             2. Business Owner (OWNER)
                                         </div>
-                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(210px, 100%), 1fr))', gap: '10px' }}>
                                             <div>
                                                 <label style={{ display: 'block', fontSize: '11px', color: 'var(--text-muted, #888)', marginBottom: '4px', fontWeight: 600 }}>
                                                     Owner Name
@@ -839,7 +845,7 @@ const Sidebar = ({ isSidebarCollapsed: controlledCollapsed, onToggleSidebar, isM
                                         <div style={{ fontSize: '12px', fontWeight: 700, color: '#38BDF8', marginBottom: '8px', textTransform: 'uppercase', letterSpacing: '0.4px' }}>
                                             3. Sales Worker (SALES_REP)
                                         </div>
-                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(210px, 100%), 1fr))', gap: '10px' }}>
                                             <div>
                                                 <label style={{ display: 'block', fontSize: '11px', color: 'var(--text-muted, #888)', marginBottom: '4px', fontWeight: 600 }}>
                                                     Sales Rep Name
@@ -901,13 +907,14 @@ const Sidebar = ({ isSidebarCollapsed: controlledCollapsed, onToggleSidebar, isM
                                         </div>
                                     </div>
 
-                                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+                                    <div style={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: '10px' }}>
                                         <button
                                             type="button"
                                             disabled={onboardLoading}
                                             onClick={() => setIsOnboardModalOpen(false)}
                                             style={{
                                                 padding: '9px 16px',
+                                                minHeight: '42px',
                                                 borderRadius: '8px',
                                                 border: '1px solid var(--border-subtle, #333)',
                                                 background: 'transparent',
@@ -924,6 +931,7 @@ const Sidebar = ({ isSidebarCollapsed: controlledCollapsed, onToggleSidebar, isM
                                             disabled={onboardLoading}
                                             style={{
                                                 padding: '9px 18px',
+                                                minHeight: '42px',
                                                 borderRadius: '8px',
                                                 border: 'none',
                                                 background: onboardLoading ? 'rgba(128, 91, 231, 0.35)' : 'var(--brand-gradient)',

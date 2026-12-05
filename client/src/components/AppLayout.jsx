@@ -1,7 +1,40 @@
 import React, { useState, useEffect } from 'react';
-import { Outlet } from 'react-router-dom';
+import { Link, Outlet, useLocation } from 'react-router-dom';
 import { Menu } from 'lucide-react';
 import Sidebar from './Sidebar';
+import BrandLogo from './BrandLogo';
+
+function MobileDrawerController({ isMobile, isOpen, onClose }) {
+    const location = useLocation();
+    const prevPathRef = React.useRef(location.pathname);
+
+    useEffect(() => {
+        if (prevPathRef.current !== location.pathname) {
+            prevPathRef.current = location.pathname;
+            if (isMobile && isOpen) {
+                onClose();
+            }
+        }
+    }, [location.pathname, isMobile, isOpen, onClose]);
+
+    useEffect(() => {
+        if (!isMobile || !isOpen) return undefined;
+        const prevOverflow = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+        const handleKeyDown = (e) => {
+            if (e.key === 'Escape') {
+                onClose();
+            }
+        };
+        window.addEventListener('keydown', handleKeyDown);
+        return () => {
+            document.body.style.overflow = prevOverflow;
+            window.removeEventListener('keydown', handleKeyDown);
+        };
+    }, [isMobile, isOpen, onClose]);
+
+    return null;
+}
 
 /**
  * AppLayout - Main application shell
@@ -48,41 +81,33 @@ const AppLayout = () => {
             : '240px';
 
     return (
-        <div style={{
-            display: 'flex',
-            width: '100%',
-            maxWidth: '100%',
-            minHeight: '100vh',
-            background: 'var(--bg-page, #111214)',
-            position: 'relative',
-            overflowX: 'clip',
-        }}>
-            {/* Mobile Top Toggle Button when sidebar is hidden on small screens */}
-            {isMobile && isSidebarCollapsed && (
-                <button
-                    type="button"
-                    onClick={toggleSidebar}
-                    aria-label="Open navigation menu"
-                    style={{
-                        position: 'fixed',
-                        top: '14px',
-                        left: '14px',
-                        zIndex: 1100,
-                        width: '40px',
-                        height: '40px',
-                        borderRadius: '10px',
-                        background: 'var(--bg-surface, #1E2025)',
-                        border: '1px solid var(--border, #34363E)',
-                        color: 'var(--text-primary, #F5F6FA)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        cursor: 'pointer',
-                        boxShadow: '0 4px 12px rgba(0, 0, 0, 0.35)',
-                    }}
-                >
-                    <Menu size={20} />
-                </button>
+        <div className="lf-app-shell">
+            <MobileDrawerController
+                isMobile={isMobile}
+                isOpen={!isSidebarCollapsed}
+                onClose={toggleSidebar}
+            />
+
+            {/* Sticky Mobile Top Navigation Bar */}
+            {isMobile && (
+                <header className="lf-mobile-topbar">
+                    <button
+                        type="button"
+                        className="lf-mobile-menu-btn"
+                        onClick={toggleSidebar}
+                        aria-label={isSidebarCollapsed ? 'Open navigation menu' : 'Close navigation menu'}
+                        aria-expanded={!isSidebarCollapsed}
+                    >
+                        <Menu size={20} />
+                    </button>
+                    <Link
+                        to="/leadflow"
+                        className="lf-mobile-brand-link"
+                        aria-label="Go to LeadFlow Dashboard"
+                    >
+                        <BrandLogo variant="full" className="lf-mobile-brand-logo" />
+                    </Link>
+                </header>
             )}
 
             {/* Mobile Backdrop when sidebar is expanded on mobile */}
@@ -94,7 +119,7 @@ const AppLayout = () => {
                         inset: 0,
                         background: 'rgba(0, 0, 0, 0.6)',
                         backdropFilter: 'blur(2px)',
-                        zIndex: 999,
+                        zIndex: 1150,
                         transition: 'opacity 250ms ease',
                     }}
                 />
@@ -112,7 +137,9 @@ const AppLayout = () => {
                 width: `calc(100% - ${sidebarWidth})`,
                 maxWidth: `calc(100% - ${sidebarWidth})`,
                 marginInlineStart: sidebarWidth,
-                padding: isMobile ? '64px 16px 24px' : '24px',
+                padding: isMobile
+                    ? 'calc(56px + env(safe-area-inset-top, 0px) + 12px) max(14px, env(safe-area-inset-right, 0px)) max(20px, env(safe-area-inset-bottom, 0px)) max(14px, env(safe-area-inset-left, 0px))'
+                    : '24px',
                 boxSizing: 'border-box',
                 overflowX: 'clip',
                 overflowY: 'auto',

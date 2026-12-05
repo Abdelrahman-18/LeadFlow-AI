@@ -32,16 +32,20 @@ const LoginScreen = () => {
     };
 
     return (
-        <div style={{
-            minHeight: '100vh',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            background: 'var(--bg-page)',
-            padding: '2rem',
-            position: 'relative',
-            overflow: 'hidden'
-        }}>
+        <div
+            className="lf-full-vh"
+            style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                background: 'var(--bg-page)',
+                padding: 'max(16px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px))',
+                position: 'relative',
+                overflowX: 'hidden',
+                overflowY: 'auto',
+                boxSizing: 'border-box',
+            }}
+        >
             {/* Subtle background gradient */}
             <div style={{
                 position: 'absolute',
@@ -66,7 +70,7 @@ const LoginScreen = () => {
             }}>
                 {/* Header */}
                 <div style={{
-                    padding: '2.25rem 2rem 1.5rem 2rem',
+                    padding: 'clamp(1.5rem, 5vw, 2.25rem) clamp(1.25rem, 5vw, 2rem) 1.5rem clamp(1.25rem, 5vw, 2rem)',
                     textAlign: 'center',
                     borderBottom: '1px solid var(--border)'
                 }}>
@@ -93,7 +97,7 @@ const LoginScreen = () => {
                 </div>
 
                 {/* Form */}
-                <div style={{ padding: '2rem' }}>
+                <div style={{ padding: 'clamp(1.25rem, 5vw, 2rem)' }}>
                     <h2 style={{
                         margin: '0 0 1.5rem 0',
                         fontSize: '1rem',
@@ -213,6 +217,7 @@ const LoginScreen = () => {
                             disabled={loading}
                             style={{
                                 width: '100%',
+                                minHeight: '46px',
                                 padding: '14px 24px',
                                 borderRadius: '10px',
                                 border: 'none',

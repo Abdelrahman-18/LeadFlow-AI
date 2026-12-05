@@ -88,6 +88,23 @@ function ConversationsPage() {
 
     // Chat List Collapse Toggle state
     const [isChatListCollapsed, setIsChatListCollapsed] = useState(false);
+    const [isMobileView, setIsMobileView] = useState(() => (typeof window !== 'undefined' ? window.innerWidth <= 768 : false));
+    const isMobileViewRef = useRef(isMobileView);
+    const [mobileShowThread, setMobileShowThread] = useState(false);
+
+    useEffect(() => {
+        isMobileViewRef.current = isMobileView;
+    }, [isMobileView]);
+
+    useEffect(() => {
+        const handleResize = () => {
+            const mobile = window.innerWidth <= 768;
+            isMobileViewRef.current = mobile;
+            setIsMobileView(mobile);
+        };
+        window.addEventListener('resize', handleResize);
+        return () => window.removeEventListener('resize', handleResize);
+    }, []);
 
     const messagesEndRef = useRef(null);
     const messageInputRef = useRef(null);
@@ -197,7 +214,7 @@ function ConversationsPage() {
                 if (updatedMatch) {
                     setSelectedConversation((prev) => (prev?.id === updatedMatch.id ? { ...prev, ...updatedMatch } : prev));
                 }
-            } else if (filtered.length > 0) {
+            } else if (!isMobileViewRef.current && filtered.length > 0) {
                 openConversation(filtered[0]);
             }
         } catch (error) {
@@ -439,25 +456,25 @@ function ConversationsPage() {
     };
 
     return (
-        <div style={{ display: 'flex', height: 'calc(100vh - 48px)', gap: 0, overflow: 'hidden', position: 'relative' }}>
+        <div className="lf-conv-shell" style={{ display: 'flex', height: isMobileView ? 'calc(100dvh - 88px)' : 'calc(100dvh - 48px)', gap: 0, overflow: 'hidden', position: 'relative' }}>
             {/* Middle Column: Collapsible Conversation List */}
             <div
                 style={{
-                    width: isChatListCollapsed ? '0px' : '360px',
-                    minWidth: isChatListCollapsed ? '0px' : '360px',
-                    opacity: isChatListCollapsed ? 0 : 1,
+                    width: isMobileView ? (mobileShowThread ? '0px' : '100%') : (isChatListCollapsed ? '0px' : '360px'),
+                    minWidth: isMobileView ? 0 : (isChatListCollapsed ? '0px' : '360px'),
+                    opacity: isMobileView ? (mobileShowThread ? 0 : 1) : (isChatListCollapsed ? 0 : 1),
                     overflow: 'hidden',
-                    borderRight: isChatListCollapsed ? 'none' : '1px solid var(--border, #34363E)',
-                    display: 'flex',
+                    borderRight: isMobileView || isChatListCollapsed ? 'none' : '1px solid var(--border, #34363E)',
+                    display: isMobileView && mobileShowThread ? 'none' : 'flex',
                     flexDirection: 'column',
                     background: 'var(--bg-surface, #1E2025)',
                     transition: 'width 250ms cubic-bezier(0.4, 0, 0.2, 1), min-width 250ms cubic-bezier(0.4, 0, 0.2, 1), opacity 200ms ease',
-                    pointerEvents: isChatListCollapsed ? 'none' : 'auto',
+                    pointerEvents: (isMobileView ? mobileShowThread : isChatListCollapsed) ? 'none' : 'auto',
                 }}
-                aria-hidden={isChatListCollapsed}
+                aria-hidden={isMobileView ? mobileShowThread : isChatListCollapsed}
             >
                 {/* Conversation List Header with Collapse Toggle */}
-                <div style={{ padding: '20px 18px 16px', borderBottom: '1px solid var(--border, #34363E)' }}>
+                <div style={{ padding: isMobileView ? '14px 14px 12px' : '20px 18px 16px', borderBottom: '1px solid var(--border, #34363E)' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '16px' }}>
                         <div style={{
                             width: '32px', height: '32px', borderRadius: '8px', minWidth: '32px',
@@ -477,6 +494,7 @@ function ConversationsPage() {
                             {conversations.length}
                         </span>
 
+                        {!isMobileView && (
                         <button
                             type="button"
                             onClick={() => setIsChatListCollapsed(true)}
@@ -499,6 +517,7 @@ function ConversationsPage() {
                         >
                             <ChevronLeft size={17} />
                         </button>
+                        )}
                     </div>
 
                     {/* Search */}
@@ -566,7 +585,10 @@ function ConversationsPage() {
                             <button
                                 key={conv.id}
                                 type="button"
-                                onClick={() => openConversation(conv)}
+                                onClick={() => {
+                                    openConversation(conv);
+                                    if (isMobileView) setMobileShowThread(true);
+                                }}
                                 style={{
                                     width: '100%', padding: '14px 18px', border: 'none',
                                     borderBottom: '1px solid rgba(52, 54, 62, 0.6)',
@@ -656,7 +678,7 @@ function ConversationsPage() {
             <div style={{
                 flex: 1,
                 minWidth: 0,
-                display: 'flex',
+                display: isMobileView && !mobileShowThread ? 'none' : 'flex',
                 flexDirection: 'column',
                 background: 'var(--bg-page, #111214)',
                 alignItems: 'center',
@@ -699,15 +721,39 @@ function ConversationsPage() {
                     <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column' }}>
                         {/* Active Chat Header */}
                         <div style={{
-                            padding: '14px 24px',
+                            padding: isMobileView ? '12px 14px' : '14px 24px',
                             borderBottom: '1px solid var(--border, #34363E)',
                             display: 'flex',
                             alignItems: 'center',
-                            gap: '14px',
+                            gap: isMobileView ? '10px' : '14px',
                             flexWrap: 'wrap',
                             background: 'var(--bg-surface, #1E2025)'
                         }}>
-                            {isChatListCollapsed && (
+                            {isMobileView ? (
+                                <button
+                                    type="button"
+                                    onClick={() => setMobileShowThread(false)}
+                                    aria-label="Back to conversations"
+                                    style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: '6px',
+                                        padding: '8px 12px',
+                                        minHeight: '44px',
+                                        borderRadius: '8px',
+                                        border: '1px solid var(--border, #34363E)',
+                                        background: 'rgba(128, 91, 231, 0.14)',
+                                        color: 'var(--text-primary, #F5F6FA)',
+                                        fontSize: '13px',
+                                        fontWeight: 600,
+                                        cursor: 'pointer',
+                                        flexShrink: 0,
+                                    }}
+                                >
+                                    <span aria-hidden="true">&larr;</span>
+                                    <span>Back</span>
+                                </button>
+                            ) : isChatListCollapsed && (
                                 <button
                                     type="button"
                                     onClick={() => setIsChatListCollapsed(false)}
@@ -934,7 +980,7 @@ function ConversationsPage() {
                                             {/* Message Bubble */}
                                             <div
                                                 style={{
-                                                    maxWidth: '72%',
+                                                    maxWidth: isMobileView ? '86%' : '72%', overflowWrap: 'anywhere', wordBreak: 'break-word',
                                                     padding: '12px 16px',
                                                     borderRadius: isOutbound ? '14px 14px 4px 14px' : '14px 14px 14px 4px',
                                                     background: bubbleBg,
@@ -1011,7 +1057,7 @@ function ConversationsPage() {
                                                             rows={3}
                                                             style={{
                                                                 width: '100%',
-                                                                minWidth: '260px',
+                                                                minWidth: 0,
                                                                 padding: '8px 10px',
                                                                 borderRadius: '8px',
                                                                 border: '1px solid rgba(251, 191, 36, 0.4)',
@@ -1171,7 +1217,7 @@ function ConversationsPage() {
                         {/* Message Input */}
                         <div style={{
                             borderTop: '1px solid var(--border, #34363E)',
-                            padding: '12px 24px',
+                            padding: isMobileView ? '10px 12px max(10px, env(safe-area-inset-bottom, 0px))' : '12px 24px',
                             background: 'var(--bg-surface, #1E2025)'
                         }}>
                             <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-end' }}>
@@ -1183,7 +1229,7 @@ function ConversationsPage() {
                                     onKeyDown={handleSendKeyDown}
                                     rows={1}
                                     style={{
-                                        flex: 1, padding: '10px 14px', borderRadius: '10px',
+                                        flex: 1, minWidth: 0, padding: '10px 14px', borderRadius: '10px',
                                         border: '1px solid var(--border, #34363E)',
                                         background: 'var(--bg-page, #111214)',
                                         color: 'var(--text-primary, #F5F6FA)',
@@ -1197,14 +1243,14 @@ function ConversationsPage() {
                                     onClick={handleSendMessage}
                                     disabled={sendingMessage || !newMessage.trim()}
                                     style={{
-                                        padding: '10px 20px', borderRadius: '10px', border: 'none',
+                                        padding: isMobileView ? '10px 14px' : '10px 20px', borderRadius: '10px', border: 'none',
                                         background: sendingMessage || !newMessage.trim()
                                             ? 'rgba(128, 91, 231, 0.5)'
                                             : 'var(--brand-gradient, #805BE7)',
                                         color: '#fff', fontSize: '13px', fontWeight: 600,
                                         cursor: sendingMessage || !newMessage.trim() ? 'not-allowed' : 'pointer',
                                         display: 'flex', alignItems: 'center', gap: '6px',
-                                        whiteSpace: 'nowrap', height: '42px'
+                                        whiteSpace: 'nowrap', height: '44px', minHeight: '44px', flexShrink: 0
                                     }}
                                 >
                                     {sendingMessage ? (

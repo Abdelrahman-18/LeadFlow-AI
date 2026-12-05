@@ -367,9 +367,9 @@ function KnowledgeBasePage() {
     const categories = ['ALL', ...CATEGORY_OPTIONS];
 
     return (
-        <div style={{ padding: '24px 32px', maxWidth: '1100px', margin: '0 auto' }}>
+        <div className="lf-page-container" style={{ maxWidth: '1100px', margin: '0 auto' }}>
             {/* Header */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '24px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px', marginBottom: '24px' }}>
                 <div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '6px' }}>
                         <div style={{
@@ -390,7 +390,7 @@ function KnowledgeBasePage() {
                 <button
                     onClick={openCreate}
                     style={{
-                        padding: '10px 20px', borderRadius: '10px', border: 'none',
+                        padding: '10px 20px', minHeight: '42px', borderRadius: '10px', border: 'none',
                         background: 'var(--brand-gradient)',
                         color: '#fff', fontSize: '13px', fontWeight: 600,
                         cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px',
@@ -449,7 +449,7 @@ function KnowledgeBasePage() {
 
             {/* Search + Filters */}
             <div style={{ display: 'flex', gap: '16px', marginBottom: '20px', alignItems: 'center', flexWrap: 'wrap' }}>
-                <form onSubmit={handleSearch} style={{ position: 'relative', flex: 1, minWidth: '240px', maxWidth: '400px' }}>
+                <form onSubmit={handleSearch} style={{ position: 'relative', flex: '1 1 240px', minWidth: 'min(240px, 100%)', maxWidth: '400px' }}>
                     <Search size={16} style={{
                         position: 'absolute', left: '14px', top: '50%',
                         transform: 'translateY(-50%)', color: 'var(--text-muted, #666)'
@@ -512,7 +512,7 @@ function KnowledgeBasePage() {
                     </button>
                 </div>
             ) : (
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '16px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(280px, 100%), 1fr))', gap: '16px' }}>
                     {items.map((item) => (
                         <div key={item.id} style={{
                             padding: '20px', borderRadius: '12px',
@@ -537,25 +537,27 @@ function KnowledgeBasePage() {
                                         onClick={() => openEdit(item)}
                                         disabled={deletingId === item.id}
                                         style={{
-                                            padding: '4px', borderRadius: '6px', border: 'none',
+                                            width: '36px', height: '36px', borderRadius: '8px', border: 'none',
                                             background: 'transparent', color: 'var(--text-muted, #666)',
+                                            display: 'flex', alignItems: 'center', justifyContent: 'center',
                                             cursor: 'pointer'
                                         }}
                                         title="Edit & re-index"
                                     >
-                                        <Edit3 size={14} />
+                                        <Edit3 size={15} />
                                     </button>
                                     <button
                                         onClick={() => handleDelete(item.id)}
                                         disabled={deletingId === item.id}
                                         style={{
-                                            padding: '4px', borderRadius: '6px', border: 'none',
+                                            width: '36px', height: '36px', borderRadius: '8px', border: 'none',
                                             background: 'transparent', color: deletingId === item.id ? '#EF4444' : 'var(--text-muted, #666)',
+                                            display: 'flex', alignItems: 'center', justifyContent: 'center',
                                             cursor: deletingId === item.id ? 'not-allowed' : 'pointer'
                                         }}
                                         title="Delete article & embeddings"
                                     >
-                                        {deletingId === item.id ? <Loader2 className="spin" size={14} /> : <Trash2 size={14} />}
+                                        {deletingId === item.id ? <Loader2 className="spin" size={15} /> : <Trash2 size={15} />}
                                     </button>
                                 </div>
                             </div>
@@ -586,13 +588,13 @@ function KnowledgeBasePage() {
             {/* Create/Edit Modal */}
             {showCreateModal && (
                 <div style={{
-                    position: 'fixed', inset: 0, zIndex: 1000,
+                    position: 'fixed', inset: 0, zIndex: 1300,
                     display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)', padding: '16px'
+                    background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)', padding: '12px'
                 }} onClick={() => { if (!modalBusy) setShowCreateModal(false); }}>
-                    <div style={{
-                        width: '100%', maxWidth: '580px', maxHeight: '88vh', overflowY: 'auto',
-                        padding: '28px', borderRadius: '16px',
+                    <div className="lf-modal-panel" style={{
+                        width: '100%', maxWidth: '580px', maxHeight: '90dvh', overflowY: 'auto',
+                        padding: '20px', borderRadius: '16px',
                         background: 'var(--bg-surface, #1E2025)',
                         border: '1px solid var(--border-subtle, #333)'
                     }} onClick={(e) => e.stopPropagation()}>
@@ -603,7 +605,7 @@ function KnowledgeBasePage() {
                             <button
                                 onClick={() => { if (!modalBusy) setShowCreateModal(false); }}
                                 disabled={modalBusy}
-                                style={{ padding: '4px', borderRadius: '6px', border: 'none', background: 'transparent', color: 'var(--text-muted, #888)', cursor: modalBusy ? 'not-allowed' : 'pointer' }}
+                                style={{ width: '40px', height: '40px', borderRadius: '8px', border: 'none', background: 'transparent', color: 'var(--text-muted, #888)', cursor: modalBusy ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                             >
                                 <X size={18} />
                             </button>

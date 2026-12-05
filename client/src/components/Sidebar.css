@@ -540,7 +540,7 @@
 
 .sidebar-footer {
     border-top: 1px solid var(--border-subtle);
-    padding: 0;
+    padding: 0 0 env(safe-area-inset-bottom, 0px);
     background-color: var(--bg-footer);
     display: flex;
     flex-direction: column;
@@ -917,12 +917,16 @@
 /* Mobile Responsive Hide when Collapsed */
 @media (max-width: 768px) {
     .sidebar {
-        width: 240px;
+        width: min(280px, 84vw);
+        height: 100vh;
+        height: 100dvh;
+        z-index: 1200;
+        padding-top: env(safe-area-inset-top, 0px);
         box-shadow: 8px 0 32px rgba(0, 0, 0, 0.5);
     }
 
     .sidebar.collapsed {
-        width: 240px;
+        width: min(280px, 84vw);
         transform: translateX(-100%);
         pointer-events: none;
         box-shadow: none;
@@ -930,5 +934,16 @@
 
     [dir="rtl"] .sidebar.collapsed {
         transform: translateX(100%);
+    }
+
+    .sidebar-collapse-btn,
+    .nav-item,
+    .control-btn,
+    .footer-link {
+        min-height: 44px;
+    }
+
+    .sidebar-collapse-btn {
+        min-width: 44px;
     }
 }

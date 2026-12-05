@@ -438,7 +438,10 @@ function AssistantResponsePanel({ response, onActionClick }) {
                                 color: '#34D399',
                                 fontSize: '12px',
                                 overflowX: 'auto',
+                                maxWidth: '100%',
+                                boxSizing: 'border-box',
                                 whiteSpace: 'pre-wrap',
+                                overflowWrap: 'anywhere',
                                 wordBreak: 'break-word',
                             }}
                         >

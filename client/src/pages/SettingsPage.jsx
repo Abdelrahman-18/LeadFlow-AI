@@ -48,7 +48,7 @@ const AVAILABLE_TOOLS = [
 
 const SectionCard = ({ icon: Icon, title, subtitle, action, children }) => (
     <div style={{
-        padding: '24px', borderRadius: '14px', marginBottom: '16px',
+        padding: '20px', borderRadius: '14px', marginBottom: '16px', minWidth: 0,
         background: 'var(--bg-surface, #1E2025)',
         border: '1px solid var(--border-subtle, #2a2a2a)'
     }}>
@@ -452,13 +452,13 @@ function SettingsPage() {
     );
 
     return (
-        <div style={{ padding: '24px 32px', maxWidth: '840px', margin: '0 auto' }}>
+        <div className="lf-page-container" style={{ maxWidth: '840px', margin: '0 auto' }}>
             {/* Header */}
             <div style={{ marginBottom: '24px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '20px', marginBottom: '6px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '14px', marginBottom: '6px' }}>
                     <button type="button" onClick={() => navigate(-1)} style={{
-                        padding: '6px', borderRadius: '8px', border: '1px solid var(--border-subtle, #333)',
-                        background: 'transparent', color: 'var(--text-muted, #888)', cursor: 'pointer',
+                        width: '40px', height: '40px', minWidth: '40px', minHeight: '40px', borderRadius: '8px', border: '1px solid var(--border-subtle, #333)',
+                        background: 'transparent', color: 'var(--text-muted, #888)', cursor: 'pointer', flexShrink: 0,
                         display: 'flex', alignItems: 'center', justifyContent: 'center'
                     }}>
                         <ArrowLeft size={16} />
@@ -588,7 +588,7 @@ function SettingsPage() {
                             }}>
                                 <Wrench size={14} /> Enabled Action Tools
                             </label>
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '10px' }}>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(250px, 100%), 1fr))', gap: '10px' }}>
                                 {AVAILABLE_TOOLS.map((tool) => {
                                     const checked = agentConfig.enabledTools.includes(tool.id);
                                     return (
@@ -624,7 +624,7 @@ function SettingsPage() {
                             </div>
                         </div>
 
-                        <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '12px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
                             {agentSuccess && (
                                 <span style={{ fontSize: '13px', color: '#34D399', display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 600 }}>
                                     <CheckCircle size={15} /> Agent Configuration Saved!
@@ -635,7 +635,7 @@ function SettingsPage() {
                                 onClick={handleSaveAgentConfig}
                                 disabled={savingAgent}
                                 style={{
-                                    padding: '10px 22px', borderRadius: '10px', border: 'none',
+                                    padding: '10px 22px', minHeight: '42px', borderRadius: '10px', border: 'none',
                                     background: savingAgent ? 'rgba(128, 91, 231,0.35)' : 'var(--brand-gradient)',
                                     color: '#fff', fontSize: '13px', fontWeight: 600,
                                     cursor: savingAgent ? 'not-allowed' : 'pointer',
@@ -664,7 +664,7 @@ function SettingsPage() {
                             setShowAddMemberForm((prev) => !prev);
                         }}
                         style={{
-                            padding: '8px 14px',
+                            padding: '8px 14px', minHeight: '40px',
                             borderRadius: '8px',
                             border: showAddMemberForm ? '1px solid var(--border-subtle, #333)' : 'none',
                             background: showAddMemberForm ? 'transparent' : 'var(--brand-gradient)',
@@ -716,7 +716,7 @@ function SettingsPage() {
                         <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary, #F5F6FA)', marginBottom: '12px' }}>
                             Create New Team Account
                         </div>
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(200px, 100%), 1fr))', gap: '12px' }}>
                             <div>
                                 <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-muted, #888)', marginBottom: '5px' }}>
                                     Full Name
@@ -800,7 +800,7 @@ function SettingsPage() {
                                 type="submit"
                                 disabled={addingMember}
                                 style={{
-                                    padding: '9px 18px', borderRadius: '8px', border: 'none',
+                                    padding: '9px 18px', minHeight: '42px', borderRadius: '8px', border: 'none',
                                     background: addingMember ? 'rgba(128, 91, 231, 0.35)' : 'var(--brand-gradient)',
                                     color: '#fff', fontSize: '13px', fontWeight: 600,
                                     cursor: addingMember ? 'not-allowed' : 'pointer',

@@ -512,7 +512,7 @@ function IntegrationsPage() {
         : false;
 
     return (
-        <div style={{ padding: '24px 32px', maxWidth: '1120px', margin: '0 auto' }}>
+        <div className="lf-page-container" style={{ maxWidth: '1120px', margin: '0 auto' }}>
             {/* Header */}
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginBottom: '6px' }}>
                 <div style={{
@@ -592,7 +592,7 @@ function IntegrationsPage() {
                     <Loader2 className="spin" size={18} /> Loading workspace channels...
                 </div>
             ) : (
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '16px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(280px, 100%), 1fr))', gap: '16px' }}>
                     {filtered.map((integration) => {
                         const Icon = integration.icon;
                         const isChannel = CONFIGURABLE_CHANNEL_IDS.has(integration.id);
@@ -602,7 +602,7 @@ function IntegrationsPage() {
                             <div
                                 key={integration.id}
                                 style={{
-                                    padding: '24px', borderRadius: '14px',
+                                    padding: '20px', borderRadius: '14px', minWidth: 0,
                                     background: 'var(--bg-surface, #1E2025)',
                                     border: `1px solid ${badgeTheme.border}`,
                                     transition: 'all 0.25s',
@@ -672,7 +672,7 @@ function IntegrationsPage() {
                                 </div>
 
                                 <div style={{
-                                    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                                    display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px',
                                     paddingTop: '14px', borderTop: '1px solid var(--border-subtle, #2A2C33)'
                                 }}>
                                     <a
@@ -690,7 +690,7 @@ function IntegrationsPage() {
                                             type="button"
                                             onClick={() => openChannelModal(integration.id)}
                                             style={{
-                                                padding: '7px 16px', borderRadius: '8px',
+                                                padding: '8px 16px', minHeight: '40px', borderRadius: '8px',
                                                 border: integration.connected ? '1px solid rgba(128,91,231,0.4)' : 'none',
                                                 fontSize: '12px', fontWeight: 600, cursor: 'pointer',
                                                 background: integration.connected
@@ -712,7 +712,7 @@ function IntegrationsPage() {
                                             onClick={() => handleToggleGeneric(integration.id)}
                                             disabled={updatingId === integration.id}
                                             style={{
-                                                padding: '7px 18px', borderRadius: '8px', border: 'none',
+                                                padding: '8px 18px', minHeight: '40px', borderRadius: '8px', border: 'none',
                                                 fontSize: '12px', fontWeight: 600,
                                                 cursor: updatingId === integration.id ? 'not-allowed' : 'pointer',
                                                 background: integration.connected
@@ -744,18 +744,19 @@ function IntegrationsPage() {
                     aria-label={`Configure ${activeChannelMeta.name}`}
                     onClick={() => !savingModal && !verifyingModal && setActiveChannelId(null)}
                     style={{
-                        position: 'fixed', inset: 0, zIndex: 1200,
+                        position: 'fixed', inset: 0, zIndex: 1300,
                         background: 'rgba(0, 0, 0, 0.72)', backdropFilter: 'blur(4px)',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px'
+                        display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '12px'
                     }}
                 >
                     <div
+                        className="lf-modal-panel"
                         onClick={(e) => e.stopPropagation()}
                         style={{
-                            width: '100%', maxWidth: '540px', maxHeight: '90vh', overflowY: 'auto',
+                            width: '100%', maxWidth: '540px', maxHeight: '90dvh', overflowY: 'auto',
                             background: 'var(--bg-surface, #1E2025)',
                             border: '1px solid var(--border-subtle, #34363E)',
-                            borderRadius: '16px', padding: '24px',
+                            borderRadius: '16px', padding: '20px',
                             boxShadow: '0 24px 60px rgba(0, 0, 0, 0.55)'
                         }}
                     >
@@ -784,8 +785,8 @@ function IntegrationsPage() {
                                 style={{
                                     background: 'transparent', border: '1px solid var(--border-subtle, #34363E)',
                                     borderRadius: '8px', color: 'var(--text-muted, #A9ADB8)',
-                                    width: '32px', height: '32px', cursor: 'pointer',
-                                    display: 'flex', alignItems: 'center', justifyContent: 'center'
+                                    width: '40px', height: '40px', minWidth: '40px', minHeight: '40px', cursor: 'pointer',
+                                    display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0
                                 }}
                             >
                                 <X size={16} />
@@ -1060,13 +1061,13 @@ function IntegrationsPage() {
                                     {verifyingModal ? 'Syncing...' : 'Test & Sync Webhook'}
                                 </button>
 
-                                <div style={{ display: 'flex', gap: '10px' }}>
+                                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
                                     <button
                                         type="button"
                                         disabled={savingModal || verifyingModal}
                                         onClick={() => setActiveChannelId(null)}
                                         style={{
-                                            padding: '9px 16px', borderRadius: '8px',
+                                            padding: '9px 16px', minHeight: '42px', borderRadius: '8px',
                                             border: '1px solid var(--border-subtle, #34363E)',
                                             background: 'transparent', color: 'var(--text-secondary, #A9ADB8)',
                                             fontSize: '13px', fontWeight: 600,
@@ -1079,7 +1080,7 @@ function IntegrationsPage() {
                                         type="submit"
                                         disabled={savingModal || verifyingModal}
                                         style={{
-                                            padding: '9px 20px', borderRadius: '8px', border: 'none',
+                                            padding: '9px 20px', minHeight: '42px', borderRadius: '8px', border: 'none',
                                             background: 'var(--brand-gradient)', color: '#fff',
                                             fontSize: '13px', fontWeight: 600,
                                             cursor: savingModal || verifyingModal ? 'not-allowed' : 'pointer',
