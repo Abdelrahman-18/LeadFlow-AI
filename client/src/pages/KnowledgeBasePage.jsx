@@ -1,9 +1,30 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '../supabaseClient';
 import { useAuth } from '../context/AuthContext';
 import leadflowService from '../services/leadflowService';
 import { getActiveOrganizationId } from '../utils/organization';
-import { BookOpen, Search, Plus, Loader2, X, FileText, Edit3, Trash2, CheckCircle, AlertCircle } from 'lucide-react';
+import {
+    BookOpen, Search, Plus, Loader2, X, FileText,
+    Edit3, Trash2, CheckCircle, AlertCircle,
+    Upload, FileUp, Eye, AlertTriangle
+} from 'lucide-react';
+
+const KB_MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
+const ALLOWED_UPLOAD_EXTENSIONS = ['.pdf', '.docx', '.xlsx', '.csv', '.txt', '.md'];
+
+function formatFileSize(bytes) {
+    if (!bytes && bytes !== 0) return '';
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function cleanFilenameTitle(filename) {
+    const raw = String(filename || '').trim();
+    const dotIdx = raw.lastIndexOf('.');
+    const base = dotIdx > 0 ? raw.slice(0, dotIdx) : raw;
+    return base.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
 
 const CATEGORY_COLORS = {
     FAQ: { bg: 'rgba(52, 211, 153, 0.12)', text: '#34D399' },
@@ -28,11 +49,21 @@ function KnowledgeBasePage() {
     const [categoryFilter, setCategoryFilter] = useState('ALL');
     const [showCreateModal, setShowCreateModal] = useState(false);
     const [editingItem, setEditingItem] = useState(null);
+    const [modalTab, setModalTab] = useState('text');
     const [formData, setFormData] = useState({ title: '', content: '', category: 'FAQ', tags: [] });
     const [tagInput, setTagInput] = useState('');
     const [saving, setSaving] = useState(false);
+    const [selectedFile, setSelectedFile] = useState(null);
+    const [isDragging, setIsDragging] = useState(false);
+    const [uploading, setUploading] = useState(false);
+    const [previewing, setPreviewing] = useState(false);
+    const [modalError, setModalError] = useState(null);
+    const [extractionNotice, setExtractionNotice] = useState(null);
     const [deletingId, setDeletingId] = useState(null);
     const [statusBanner, setStatusBanner] = useState(null);
+    const fileInputRef = useRef(null);
+
+    const modalBusy = saving || uploading || previewing;
 
     const fetchItems = useCallback(async () => {
         try {
@@ -88,14 +119,28 @@ function KnowledgeBasePage() {
         fetchItems();
     };
 
+    const resetModalUploadState = () => {
+        setSelectedFile(null);
+        setIsDragging(false);
+        setModalError(null);
+        setExtractionNotice(null);
+        if (fileInputRef.current) {
+            fileInputRef.current.value = '';
+        }
+    };
+
     const openCreate = () => {
         setEditingItem(null);
+        setModalTab('text');
         setFormData({ title: '', content: '', category: 'FAQ', tags: [] });
+        setTagInput('');
+        resetModalUploadState();
         setShowCreateModal(true);
     };
 
     const openEdit = (item) => {
         setEditingItem(item);
+        setModalTab('text');
         const safeCategory = CATEGORY_OPTIONS.includes(item.category) ? item.category : 'FAQ';
         setFormData({
             title: item.title || '',
@@ -103,7 +148,133 @@ function KnowledgeBasePage() {
             category: safeCategory,
             tags: item.tags || [],
         });
+        setTagInput('');
+        resetModalUploadState();
         setShowCreateModal(true);
+    };
+
+    const handleSelectFile = (file) => {
+        if (!file) return;
+        setModalError(null);
+        setExtractionNotice(null);
+
+        const lowerName = String(file.name || '').toLowerCase();
+        const dotIdx = lowerName.lastIndexOf('.');
+        const ext = dotIdx >= 0 ? lowerName.slice(dotIdx) : '';
+
+        if (!ALLOWED_UPLOAD_EXTENSIONS.includes(ext)) {
+            setSelectedFile(null);
+            setModalError(
+                ext === '.doc' || ext === '.xls'
+                    ? `Legacy ${ext} files are not supported. Please save as ${ext}x (or .csv) and try again.`
+                    : 'Unsupported file type. Allowed formats: .pdf, .docx, .xlsx, .csv, .txt, .md'
+            );
+            return;
+        }
+
+        if (file.size > KB_MAX_UPLOAD_BYTES) {
+            setSelectedFile(null);
+            setModalError(`File is ${formatFileSize(file.size)}, which exceeds the 4 MB serverless limit.`);
+            return;
+        }
+
+        setSelectedFile(file);
+        const autoTitle = cleanFilenameTitle(file.name);
+        if (autoTitle) {
+            setFormData((prev) => ({ ...prev, title: autoTitle }));
+        }
+    };
+
+    const buildUploadFormData = (previewOnly) => {
+        const fd = new FormData();
+        fd.append('file', selectedFile);
+        fd.append('category', formData.category);
+        fd.append('previewOnly', String(previewOnly));
+        if (formData.title.trim()) {
+            fd.append('title', formData.title.trim());
+        }
+        if (formData.tags && formData.tags.length > 0) {
+            fd.append('tags', JSON.stringify(formData.tags));
+        }
+        return fd;
+    };
+
+    const handlePreviewUpload = async () => {
+        if (!selectedFile || modalBusy) return;
+        setPreviewing(true);
+        setModalError(null);
+        setExtractionNotice(null);
+
+        try {
+            const res = await leadflowService.uploadKnowledgeFile(buildUploadFormData(true));
+            setFormData((prev) => ({
+                ...prev,
+                title: res.title || prev.title,
+                content: res.content || '',
+            }));
+            const countLabel =
+                res.format === 'pdf' ? `${res.stats?.pagesOrRows || 1} page(s)` : `${res.stats?.pagesOrRows || 0} rows/lines`;
+            setExtractionNotice({
+                text: `Extracted ${(res.stats?.chars || 0).toLocaleString()} characters (${countLabel}) from .${res.format}. Review or edit before indexing.`,
+                warning: res.warning || null,
+            });
+            setModalTab('text');
+        } catch (error) {
+            setModalError(
+                error?.response?.data?.error ||
+                    error?.message ||
+                    'Failed to extract text preview from this file.'
+            );
+        } finally {
+            setPreviewing(false);
+        }
+    };
+
+    const handleUploadAndIndex = async () => {
+        if (!selectedFile || modalBusy) return;
+        setUploading(true);
+        setModalError(null);
+        setStatusBanner(null);
+
+        try {
+            const res = await leadflowService.uploadKnowledgeFile(buildUploadFormData(false));
+            const stats = res?.extraction?.stats;
+            const format = res?.extraction?.format || 'file';
+            const chunksIndexed = res?.indexing?.chunks_indexed;
+            const synced = res?.indexing?.synced !== false;
+
+            const statDetail = stats
+                ? `${stats.chars.toLocaleString()} chars, ${stats.pagesOrRows} ${format === 'pdf' ? 'pages' : 'rows/lines'}`
+                : format.toUpperCase();
+
+            if (!synced) {
+                setStatusBanner({
+                    type: 'warning',
+                    message: `Saved "${res.title}" (${statDetail}), but AI vector sync failed: ${res?.indexing?.error || 'WF4 unreachable'}.`,
+                });
+            } else {
+                const chunkSuffix =
+                    chunksIndexed !== undefined
+                        ? ` — ${chunksIndexed} chunk${chunksIndexed === 1 ? '' : 's'} synced to AI vector store`
+                        : ' — indexed in AI vector store';
+                setStatusBanner({
+                    type: 'success',
+                    message: `Uploaded "${res.title}" (${statDetail})${chunkSuffix}.${res?.extraction?.warning ? ` Note: ${res.extraction.warning}` : ''}`,
+                });
+            }
+
+            setShowCreateModal(false);
+            resetModalUploadState();
+            await fetchItems();
+        } catch (error) {
+            setModalError(
+                error?.response?.data?.error ||
+                    error?.message ||
+                    'Failed to upload and index document.'
+            );
+        } finally {
+            setUploading(false);
+        }
     };
 
     const handleSave = async () => {
@@ -237,11 +408,19 @@ function KnowledgeBasePage() {
                     borderRadius: '10px',
                     background: statusBanner.type === 'error'
                         ? 'rgba(239, 68, 68, 0.12)'
+                        : statusBanner.type === 'warning'
+                        ? 'rgba(245, 158, 11, 0.12)'
                         : 'rgba(52, 211, 153, 0.12)',
                     border: statusBanner.type === 'error'
                         ? '1px solid rgba(239, 68, 68, 0.35)'
+                        : statusBanner.type === 'warning'
+                        ? '1px solid rgba(245, 158, 11, 0.35)'
                         : '1px solid rgba(52, 211, 153, 0.35)',
-                    color: statusBanner.type === 'error' ? '#FCA5A5' : '#34D399',
+                    color: statusBanner.type === 'error'
+                        ? '#FCA5A5'
+                        : statusBanner.type === 'warning'
+                        ? '#FDE68A'
+                        : '#34D399',
                     fontSize: '13px',
                     display: 'flex',
                     alignItems: 'center',
@@ -249,7 +428,13 @@ function KnowledgeBasePage() {
                     gap: '10px',
                 }}>
                     <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        {statusBanner.type === 'error' ? <AlertCircle size={15} /> : <CheckCircle size={15} />}
+                        {statusBanner.type === 'error' ? (
+                            <AlertCircle size={15} />
+                        ) : statusBanner.type === 'warning' ? (
+                            <AlertTriangle size={15} />
+                        ) : (
+                            <CheckCircle size={15} />
+                        )}
                         {statusBanner.message}
                     </span>
                     <button
@@ -403,38 +588,207 @@ function KnowledgeBasePage() {
                 <div style={{
                     position: 'fixed', inset: 0, zIndex: 1000,
                     display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)'
-                }} onClick={() => { if (!saving) setShowCreateModal(false); }}>
+                    background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)', padding: '16px'
+                }} onClick={() => { if (!modalBusy) setShowCreateModal(false); }}>
                     <div style={{
-                        width: '560px', maxHeight: '85vh', overflowY: 'auto',
+                        width: '100%', maxWidth: '580px', maxHeight: '88vh', overflowY: 'auto',
                         padding: '28px', borderRadius: '16px',
                         background: 'var(--bg-surface, #1E2025)',
                         border: '1px solid var(--border-subtle, #333)'
                     }} onClick={(e) => e.stopPropagation()}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
                             <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 700, color: 'var(--text-primary, #F5F6FA)' }}>
-                                {editingItem ? 'Edit Article' : 'New Article'}
+                                {editingItem ? 'Edit Article' : 'Add Knowledge'}
                             </h3>
                             <button
-                                onClick={() => { if (!saving) setShowCreateModal(false); }}
-                                disabled={saving}
-                                style={{ padding: '4px', borderRadius: '6px', border: 'none', background: 'transparent', color: 'var(--text-muted, #888)', cursor: saving ? 'not-allowed' : 'pointer' }}
+                                onClick={() => { if (!modalBusy) setShowCreateModal(false); }}
+                                disabled={modalBusy}
+                                style={{ padding: '4px', borderRadius: '6px', border: 'none', background: 'transparent', color: 'var(--text-muted, #888)', cursor: modalBusy ? 'not-allowed' : 'pointer' }}
                             >
                                 <X size={18} />
                             </button>
                         </div>
 
+                        {!editingItem && (
+                            <div style={{
+                                display: 'grid',
+                                gridTemplateColumns: '1fr 1fr',
+                                gap: '6px',
+                                padding: '4px',
+                                borderRadius: '10px',
+                                background: 'var(--bg-input, #262626)',
+                                border: '1px solid var(--border-subtle, #333)',
+                                marginBottom: '18px',
+                            }}>
+                                <button
+                                    type="button"
+                                    disabled={modalBusy}
+                                    onClick={() => { setModalError(null); setModalTab('text'); }}
+                                    style={{
+                                        padding: '8px 12px', borderRadius: '7px', border: 'none',
+                                        background: modalTab === 'text' ? 'var(--brand-gradient)' : 'transparent',
+                                        color: modalTab === 'text' ? '#fff' : 'var(--text-muted, #A9ADB8)',
+                                        fontSize: '12px', fontWeight: 600,
+                                        cursor: modalBusy ? 'not-allowed' : 'pointer',
+                                        display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px',
+                                    }}
+                                >
+                                    <FileText size={14} /> Write Text
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={modalBusy}
+                                    onClick={() => { setModalError(null); setModalTab('upload'); }}
+                                    style={{
+                                        padding: '8px 12px', borderRadius: '7px', border: 'none',
+                                        background: modalTab === 'upload' ? 'var(--brand-gradient)' : 'transparent',
+                                        color: modalTab === 'upload' ? '#fff' : 'var(--text-muted, #A9ADB8)',
+                                        fontSize: '12px', fontWeight: 600,
+                                        cursor: modalBusy ? 'not-allowed' : 'pointer',
+                                        display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px',
+                                    }}
+                                >
+                                    <Upload size={14} /> Upload File
+                                </button>
+                            </div>
+                        )}
+
+                        {modalError && (
+                            <div style={{
+                                marginBottom: '14px', padding: '10px 12px', borderRadius: '8px',
+                                background: 'rgba(239, 68, 68, 0.12)', border: '1px solid rgba(239, 68, 68, 0.35)',
+                                color: '#FCA5A5', fontSize: '12px', display: 'flex', alignItems: 'flex-start', gap: '8px',
+                                lineHeight: 1.45,
+                            }}>
+                                <AlertCircle size={14} style={{ flexShrink: 0, marginTop: '2px' }} />
+                                <span>{modalError}</span>
+                            </div>
+                        )}
+
+                        {extractionNotice && modalTab === 'text' && (
+                            <div style={{
+                                marginBottom: '14px', padding: '10px 12px', borderRadius: '8px',
+                                background: 'rgba(52, 211, 153, 0.1)', border: '1px solid rgba(52, 211, 153, 0.3)',
+                                color: '#6EE7B7', fontSize: '12px', lineHeight: 1.45,
+                            }}>
+                                <div>{extractionNotice.text}</div>
+                                {extractionNotice.warning && (
+                                    <div style={{ marginTop: '4px', color: '#FDE68A' }}>
+                                        {extractionNotice.warning}
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                            {modalTab === 'upload' && !editingItem && (
+                                <div>
+                                    <input
+                                        ref={fileInputRef}
+                                        type="file"
+                                        accept=".pdf,.docx,.xlsx,.csv,.txt,.md"
+                                        style={{ display: 'none' }}
+                                        onChange={(e) => handleSelectFile(e.target.files?.[0])}
+                                    />
+                                    <div
+                                        role="button"
+                                        tabIndex={0}
+                                        onClick={() => { if (!modalBusy) fileInputRef.current?.click(); }}
+                                        onKeyDown={(e) => {
+                                            if ((e.key === 'Enter' || e.key === ' ') && !modalBusy) {
+                                                e.preventDefault();
+                                                fileInputRef.current?.click();
+                                            }
+                                        }}
+                                        onDragOver={(e) => {
+                                            e.preventDefault();
+                                            if (!modalBusy) setIsDragging(true);
+                                        }}
+                                        onDragLeave={(e) => {
+                                            e.preventDefault();
+                                            setIsDragging(false);
+                                        }}
+                                        onDrop={(e) => {
+                                            e.preventDefault();
+                                            setIsDragging(false);
+                                            if (!modalBusy && e.dataTransfer?.files?.[0]) {
+                                                handleSelectFile(e.dataTransfer.files[0]);
+                                            }
+                                        }}
+                                        style={{
+                                            padding: '24px 16px',
+                                            borderRadius: '12px',
+                                            border: isDragging
+                                                ? '2px dashed #9B7DF0'
+                                                : selectedFile
+                                                ? '1.5px dashed rgba(52, 211, 153, 0.55)'
+                                                : '1.5px dashed var(--border-subtle, #444)',
+                                            background: isDragging
+                                                ? 'rgba(128, 91, 231, 0.12)'
+                                                : 'rgba(255, 255, 255, 0.02)',
+                                            textAlign: 'center',
+                                            cursor: modalBusy ? 'not-allowed' : 'pointer',
+                                            transition: 'all 0.2s',
+                                        }}
+                                    >
+                                        <div style={{
+                                            width: '40px', height: '40px', borderRadius: '10px',
+                                            background: 'rgba(128, 91, 231, 0.14)',
+                                            color: '#B79FF8',
+                                            display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                            margin: '0 auto 10px auto',
+                                        }}>
+                                            <FileUp size={20} />
+                                        </div>
+                                        {selectedFile ? (
+                                            <div>
+                                                <div style={{ fontSize: '13px', fontWeight: 600, color: '#34D399' }}>
+                                                    {selectedFile.name}
+                                                </div>
+                                                <div style={{ fontSize: '11px', color: 'var(--text-muted, #888)', marginTop: '4px' }}>
+                                                    {formatFileSize(selectedFile.size)} · Click or drop another file to replace
+                                                </div>
+                                            </div>
+                                        ) : (
+                                            <div>
+                                                <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary, #F5F6FA)' }}>
+                                                    Drag & drop a document here, or click to browse
+                                                </div>
+                                                <div style={{ fontSize: '11px', color: 'var(--text-muted, #888)', marginTop: '6px' }}>
+                                                    Supports PDF, Word (.docx), Excel (.xlsx), CSV, TXT, and Markdown — max 4 MB
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
+                                    {selectedFile && !modalBusy && (
+                                        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '6px' }}>
+                                            <button
+                                                type="button"
+                                                onClick={() => resetModalUploadState()}
+                                                style={{
+                                                    background: 'transparent', border: 'none', color: '#FCA5A5',
+                                                    fontSize: '11px', fontWeight: 600, cursor: 'pointer', padding: '2px 4px',
+                                                }}
+                                            >
+                                                Clear selected file
+                                            </button>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
                             <div>
-                                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-muted, #888)', marginBottom: '6px' }}>Title</label>
-                                <input type="text" value={formData.title} disabled={saving}
+                                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-muted, #888)', marginBottom: '6px' }}>
+                                    {modalTab === 'upload' && !editingItem ? 'Document Title' : 'Title'}
+                                </label>
+                                <input type="text" value={formData.title} disabled={modalBusy}
                                     onChange={(e) => setFormData((prev) => ({ ...prev, title: e.target.value }))}
-                                    placeholder="Article title"
+                                    placeholder={modalTab === 'upload' ? 'Auto-filled from filename (editable)' : 'Article title'}
                                     style={{ width: '100%', padding: '10px 14px', borderRadius: '8px', border: '1px solid var(--border-subtle, #333)', background: 'var(--bg-input, #262626)', color: 'var(--text-primary, #F5F6FA)', fontSize: '13px', outline: 'none', boxSizing: 'border-box' }} />
                             </div>
                             <div>
                                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-muted, #888)', marginBottom: '6px' }}>Category</label>
-                                <select value={formData.category} disabled={saving}
+                                <select value={formData.category} disabled={modalBusy}
                                     onChange={(e) => setFormData((prev) => ({ ...prev, category: e.target.value }))}
                                     style={{ width: '100%', padding: '10px 14px', borderRadius: '8px', border: '1px solid var(--border-subtle, #333)', background: 'var(--bg-input, #262626)', color: 'var(--text-primary, #F5F6FA)', fontSize: '13px', outline: 'none' }}>
                                     {CATEGORY_OPTIONS.map((cat) => (
@@ -442,23 +796,27 @@ function KnowledgeBasePage() {
                                     ))}
                                 </select>
                             </div>
-                            <div>
-                                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-muted, #888)', marginBottom: '6px' }}>Content</label>
-                                <textarea value={formData.content} disabled={saving}
-                                    onChange={(e) => setFormData((prev) => ({ ...prev, content: e.target.value }))}
-                                    placeholder="Write your article content here..."
-                                    rows={6}
-                                    style={{ width: '100%', padding: '10px 14px', borderRadius: '8px', border: '1px solid var(--border-subtle, #333)', background: 'var(--bg-input, #262626)', color: 'var(--text-primary, #F5F6FA)', fontSize: '13px', outline: 'none', resize: 'vertical', boxSizing: 'border-box', fontFamily: 'inherit', lineHeight: 1.5 }} />
-                            </div>
+
+                            {(modalTab === 'text' || editingItem) && (
+                                <div>
+                                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-muted, #888)', marginBottom: '6px' }}>Content</label>
+                                    <textarea value={formData.content} disabled={modalBusy}
+                                        onChange={(e) => setFormData((prev) => ({ ...prev, content: e.target.value }))}
+                                        placeholder="Write your article content here..."
+                                        rows={6}
+                                        style={{ width: '100%', padding: '10px 14px', borderRadius: '8px', border: '1px solid var(--border-subtle, #333)', background: 'var(--bg-input, #262626)', color: 'var(--text-primary, #F5F6FA)', fontSize: '13px', outline: 'none', resize: 'vertical', boxSizing: 'border-box', fontFamily: 'inherit', lineHeight: 1.5 }} />
+                                </div>
+                            )}
+
                             <div>
                                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-muted, #888)', marginBottom: '6px' }}>Tags</label>
                                 <div style={{ display: 'flex', gap: '8px' }}>
-                                    <input type="text" value={tagInput} disabled={saving}
+                                    <input type="text" value={tagInput} disabled={modalBusy}
                                         onChange={(e) => setTagInput(e.target.value)}
                                         onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addTag(); } }}
                                         placeholder="Add a tag and press Enter"
                                         style={{ flex: 1, padding: '10px 14px', borderRadius: '8px', border: '1px solid var(--border-subtle, #333)', background: 'var(--bg-input, #262626)', color: 'var(--text-primary, #F5F6FA)', fontSize: '13px', outline: 'none' }} />
-                                    <button onClick={addTag} disabled={saving} style={{ padding: '10px 16px', borderRadius: '8px', border: 'none', background: 'rgba(128, 91, 231,0.15)', color: '#9B7DF0', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}>Add</button>
+                                    <button type="button" onClick={addTag} disabled={modalBusy} style={{ padding: '10px 16px', borderRadius: '8px', border: 'none', background: 'rgba(128, 91, 231,0.15)', color: '#9B7DF0', fontSize: '12px', fontWeight: 600, cursor: modalBusy ? 'not-allowed' : 'pointer' }}>Add</button>
                                 </div>
                                 {formData.tags.length > 0 && (
                                     <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '8px' }}>
@@ -470,29 +828,79 @@ function KnowledgeBasePage() {
                                                 color: '#9B7DF0', fontSize: '11px'
                                             }}>
                                                 #{tag}
-                                                <button onClick={() => removeTag(tag)} disabled={saving} style={{ padding: 0, border: 'none', background: 'transparent', color: '#9B7DF0', cursor: 'pointer', fontSize: '12px', lineHeight: 1 }}>×</button>
+                                                <button type="button" onClick={() => removeTag(tag)} disabled={modalBusy} style={{ padding: 0, border: 'none', background: 'transparent', color: '#9B7DF0', cursor: 'pointer', fontSize: '12px', lineHeight: 1 }}>×</button>
                                             </span>
                                         ))}
                                     </div>
                                 )}
                             </div>
-                            <button onClick={handleSave} disabled={!formData.title.trim() || !formData.content.trim() || saving}
-                                style={{
-                                    padding: '12px', borderRadius: '10px', border: 'none',
-                                    background: !formData.title.trim() || !formData.content.trim() || saving
-                                        ? 'rgba(128, 91, 231,0.3)' : 'var(--brand-gradient)',
-                                    color: '#fff', fontSize: '14px', fontWeight: 600,
-                                    cursor: !formData.title.trim() || !formData.content.trim() || saving ? 'not-allowed' : 'pointer',
-                                    display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
-                                    marginTop: '8px'
-                                }}>
-                                {saving ? (
-                                    <>
-                                        <Loader2 className="spin" size={16} />
-                                        Indexing in AI Knowledge Base...
-                                    </>
-                                ) : editingItem ? 'Update & Re-index Article' : 'Create & Index Article'}
-                            </button>
+
+                            {modalTab === 'upload' && !editingItem ? (
+                                <div style={{ display: 'flex', gap: '10px', marginTop: '8px', flexWrap: 'wrap' }}>
+                                    <button
+                                        type="button"
+                                        onClick={handlePreviewUpload}
+                                        disabled={!selectedFile || modalBusy}
+                                        style={{
+                                            padding: '12px 16px', borderRadius: '10px',
+                                            border: '1px solid rgba(128, 91, 231, 0.45)',
+                                            background: 'rgba(128, 91, 231, 0.12)',
+                                            color: !selectedFile || modalBusy ? 'var(--text-muted, #6B7280)' : '#D8CCFF',
+                                            fontSize: '13px', fontWeight: 600,
+                                            cursor: !selectedFile || modalBusy ? 'not-allowed' : 'pointer',
+                                            opacity: !selectedFile ? 0.5 : 1,
+                                            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px',
+                                        }}
+                                    >
+                                        {previewing ? <Loader2 className="spin" size={15} /> : <Eye size={15} />}
+                                        {previewing ? 'Extracting...' : 'Extract & Preview'}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={handleUploadAndIndex}
+                                        disabled={!selectedFile || modalBusy}
+                                        style={{
+                                            flex: 1, minWidth: '180px',
+                                            padding: '12px', borderRadius: '10px', border: 'none',
+                                            background: !selectedFile || modalBusy
+                                                ? 'rgba(128, 91, 231,0.3)' : 'var(--brand-gradient)',
+                                            color: '#fff', fontSize: '14px', fontWeight: 600,
+                                            cursor: !selectedFile || modalBusy ? 'not-allowed' : 'pointer',
+                                            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
+                                        }}
+                                    >
+                                        {uploading ? (
+                                            <>
+                                                <Loader2 className="spin" size={16} />
+                                                Extracting text & indexing into AI...
+                                            </>
+                                        ) : (
+                                            <>
+                                                <Upload size={16} />
+                                                Upload & Index
+                                            </>
+                                        )}
+                                    </button>
+                                </div>
+                            ) : (
+                                <button type="button" onClick={handleSave} disabled={!formData.title.trim() || !formData.content.trim() || modalBusy}
+                                    style={{
+                                        padding: '12px', borderRadius: '10px', border: 'none',
+                                        background: !formData.title.trim() || !formData.content.trim() || modalBusy
+                                            ? 'rgba(128, 91, 231,0.3)' : 'var(--brand-gradient)',
+                                        color: '#fff', fontSize: '14px', fontWeight: 600,
+                                        cursor: !formData.title.trim() || !formData.content.trim() || modalBusy ? 'not-allowed' : 'pointer',
+                                        display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
+                                        marginTop: '8px'
+                                    }}>
+                                    {saving ? (
+                                        <>
+                                            <Loader2 className="spin" size={16} />
+                                            Indexing in AI Knowledge Base...
+                                        </>
+                                    ) : editingItem ? 'Update & Re-index Article' : 'Create & Index Article'}
+                                </button>
+                            )}
                         </div>
                     </div>
                 </div>

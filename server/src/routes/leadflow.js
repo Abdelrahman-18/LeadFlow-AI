@@ -7,6 +7,7 @@
 const express = require('express');
 const router = express.Router();
 const bcrypt = require('bcrypt');
+const multer = require('multer');
 
 const { PrismaClient } = require('@prisma/client');
 const prisma = new PrismaClient();
@@ -19,6 +20,7 @@ const {
     verifyAndRegisterWhatsApp,
     verifyInstagram,
 } = require('../services/channelVerifier');
+const { extractTextFromFile } = require('../services/documentParser');
 
 // ============================================================================
 // AUTH & RBAC MIDDLEWARE
@@ -562,6 +564,57 @@ router.get('/knowledge', requireOwnerOrAbove, async (req, res) => {
     }
 });
 
+const KB_MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
+const ALLOWED_KNOWLEDGE_CATEGORIES = [
+    'FAQ',
+    'PRODUCT',
+    'PRICE',
+    'POLICY',
+    'SHIPPING',
+    'RETURN',
+    'BUSINESS_INFO',
+    'OTHER',
+];
+
+const kbUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: KB_MAX_UPLOAD_BYTES, files: 1 },
+});
+
+function handleKbFileUpload(req, res, next) {
+    kbUpload.single('file')(req, res, (err) => {
+        if (!err) return next();
+        if (err.code === 'LIMIT_FILE_SIZE') {
+            return res.status(413).json({ error: 'File exceeds the 4 MB limit' });
+        }
+        return res.status(400).json({ error: err.message || 'Invalid file upload' });
+    });
+}
+
+function normalizeKnowledgeCategory(rawCategory) {
+    const trimmed = String(rawCategory || '').trim().toUpperCase();
+    if (!trimmed) return 'OTHER';
+    if (trimmed === 'GENERAL') return 'BUSINESS_INFO';
+    return ALLOWED_KNOWLEDGE_CATEGORIES.includes(trimmed) ? trimmed : null;
+}
+
+function parseKnowledgeTags(rawTags, formatTag) {
+    let parsed = [];
+    if (Array.isArray(rawTags)) {
+        parsed = rawTags;
+    } else if (typeof rawTags === 'string' && rawTags.trim()) {
+        try {
+            const maybeArr = JSON.parse(rawTags);
+            parsed = Array.isArray(maybeArr) ? maybeArr : rawTags.split(',');
+        } catch {
+            parsed = rawTags.split(',');
+        }
+    }
+    const cleaned = parsed.map((t) => String(t || '').trim()).filter(Boolean);
+    if (formatTag) cleaned.push(formatTag);
+    return [...new Set(cleaned)];
+}
+
 router.post('/knowledge', requireOwnerOrAbove, async (req, res) => {
     try {
         const { title, content, category, tags } = req.body;
@@ -594,6 +647,93 @@ router.post('/knowledge', requireOwnerOrAbove, async (req, res) => {
         res.status(error.statusCode || 500).json({
             error: error.message || 'Failed to create knowledge item',
             ...(error.details && { details: error.details })
+        });
+    }
+});
+
+router.post('/knowledge/upload', requireOwnerOrAbove, handleKbFileUpload, async (req, res) => {
+    try {
+        if (!req.file) {
+            return res.status(400).json({ error: 'No file uploaded. Attach a document in the "file" field.' });
+        }
+
+        const extracted = await extractTextFromFile({
+            buffer: req.file.buffer,
+            originalname: req.file.originalname,
+            mimetype: req.file.mimetype,
+        });
+
+        if (!extracted.ok) {
+            return res.status(400).json({ error: extracted.error });
+        }
+
+        const finalTitle = String(req.body?.title || '').trim() || extracted.title;
+        const previewOnly = String(req.body?.previewOnly || '').trim().toLowerCase() === 'true';
+
+        if (previewOnly) {
+            return res.status(200).json({
+                previewOnly: true,
+                title: finalTitle,
+                content: extracted.content,
+                format: extracted.format,
+                truncated: extracted.truncated,
+                warning: extracted.warning,
+                stats: extracted.stats,
+            });
+        }
+
+        const category = normalizeKnowledgeCategory(req.body?.category ?? req.body?.type);
+        if (!category) {
+            return res.status(400).json({
+                error: `Invalid category. Allowed: ${ALLOWED_KNOWLEDGE_CATEGORIES.join(', ')}`,
+            });
+        }
+
+        const mergedTags = parseKnowledgeTags(req.body?.tags, `upload:${extracted.format}`);
+
+        const item = await prisma.knowledgeItem.create({
+            data: {
+                organizationId: req.organizationId,
+                title: finalTitle,
+                content: extracted.content,
+                category,
+                tags: mergedTags,
+            },
+        });
+
+        let indexing;
+        try {
+            const wf4Res = await n8nService.ingestKnowledge({
+                action: 'upsert',
+                organizationId: req.organizationId,
+                documentId: item.id,
+                title: item.title,
+                category: String(item.category),
+                content: item.content,
+            });
+            indexing = { ...(wf4Res || {}), synced: true };
+        } catch (wf4Err) {
+            console.warn('[LeadFlow Knowledge Upload] WF4 sync failed after DB save:', wf4Err.message);
+            indexing = {
+                synced: false,
+                error: wf4Err.message || 'WF4 vector indexing failed',
+            };
+        }
+
+        return res.status(201).json({
+            ...item,
+            extraction: {
+                format: extracted.format,
+                truncated: extracted.truncated,
+                warning: extracted.warning,
+                stats: extracted.stats,
+            },
+            indexing,
+        });
+    } catch (error) {
+        console.error('[LeadFlow Knowledge Upload] Error:', error);
+        return res.status(error.statusCode || 500).json({
+            error: error.message || 'Failed to upload knowledge document',
         });
     }
 });

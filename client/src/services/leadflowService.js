@@ -350,6 +350,9 @@ const leadflowService = {
     createKnowledge: (data) =>
         api.post('/leadflow/knowledge', data).then(r => r.data),
 
+    uploadKnowledgeFile: (formData) =>
+        api.post('/leadflow/knowledge/upload', formData).then(r => r.data),
+
     updateKnowledge: (id, data) =>
         api.put(`/leadflow/knowledge/${id}`, data).then(r => r.data),
 
