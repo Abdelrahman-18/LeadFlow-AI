@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import BrandLogo from '../components/BrandLogo';
 import { Mail, Lock, ArrowRight, Zap } from 'lucide-react';
 
 const LoginScreen = () => {
@@ -65,36 +66,21 @@ const LoginScreen = () => {
             }}>
                 {/* Header */}
                 <div style={{
-                    padding: '2.5rem 2rem 1.5rem 2rem',
+                    padding: '2.25rem 2rem 1.5rem 2rem',
                     textAlign: 'center',
                     borderBottom: '1px solid var(--border)'
                 }}>
-                    <div style={{
-                        width: '56px',
-                        height: '56px',
-                        margin: '0 auto 1.25rem auto',
-                        borderRadius: '14px',
-                        background: 'var(--brand-gradient)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        fontSize: '22px',
-                        fontWeight: '800',
-                        color: '#fff',
-                        boxShadow: '0 8px 24px rgba(128, 91, 231, 0.3)'
-                    }}>
-                        LF
-                    </div>
-
-                    <h1 style={{
-                        margin: '0 0 0.25rem 0',
-                        fontSize: '1.5rem',
-                        fontWeight: '700',
-                        color: 'var(--text-primary)',
-                        letterSpacing: '-0.02em'
-                    }}>
-                        LeadFlow AI
-                    </h1>
+                    <BrandLogo
+                        variant="full"
+                        alt="LeadFlow AI"
+                        style={{
+                            height: '42px',
+                            width: 'auto',
+                            maxWidth: '220px',
+                            margin: '0 auto 0.75rem auto',
+                        }}
+                    />
+                    <h1 className="sr-only">LeadFlow AI</h1>
                     <p style={{
                         margin: 0,
                         fontSize: '0.8rem',

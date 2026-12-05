@@ -336,7 +336,7 @@ function HomePage() {
     ];
 
     return (
-        <div style={{ padding: '24px 32px', maxWidth: '1200px', margin: '0 auto' }}>
+        <div className="lf-home-container">
             {/* Header: Greeting + Functional Global Time Context Filter */}
             <div className="lf-header-row">
                 <div>
@@ -462,11 +462,14 @@ function HomePage() {
                     {/* Dashboard Panels: Recent Activity + AI Alerts Feed */}
                     <div className="lf-dashboard-panels">
                         {/* Recent Activity */}
-                        <div style={{
-                            padding: '22px', borderRadius: '14px',
-                            background: SURFACE,
-                            border: `1px solid ${BORDER}`
-                        }}>
+                        <div
+                            className="lf-panel-card"
+                            style={{
+                                padding: '22px', borderRadius: '14px',
+                                background: SURFACE,
+                                border: `1px solid ${BORDER}`
+                            }}
+                        >
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '16px' }}>
                                 <Activity size={16} style={{ color: PRIMARY }} />
                                 <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 600, color: TEXT_PRIMARY }}>
@@ -474,7 +477,7 @@ function HomePage() {
                                 </h3>
                             </div>
                             {recentActivity?.length > 0 ? (
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                <div className="lf-activity-list">
                                     {recentActivity.slice(0, 5).map((activity, idx) => {
                                         const roleMeta = getSenderRoleMeta(activity.senderType || activity.type);
                                         const RoleAvatarIcon = roleMeta.Icon;
@@ -514,13 +517,14 @@ function HomePage() {
                                                     )}
                                                 </div>
 
-                                                <div style={{ flex: 1, minWidth: 0 }}>
+                                                <div style={{ flex: 1, minWidth: 0, maxWidth: '100%', overflow: 'hidden' }}>
                                                     <div style={{
                                                         display: 'flex',
                                                         alignItems: 'center',
                                                         gap: '7px',
                                                         marginBottom: '3px',
-                                                        flexWrap: 'wrap'
+                                                        flexWrap: 'wrap',
+                                                        minWidth: 0
                                                     }}>
                                                         <span style={{
                                                             fontSize: '12.5px',
@@ -544,14 +548,7 @@ function HomePage() {
                                                             {roleMeta.label}
                                                         </span>
                                                     </div>
-                                                    <div style={{
-                                                        fontSize: '12px',
-                                                        color: TEXT_SECONDARY,
-                                                        whiteSpace: 'nowrap',
-                                                        overflow: 'hidden',
-                                                        textOverflow: 'ellipsis',
-                                                        lineHeight: 1.4
-                                                    }}>
+                                                    <div className="lf-activity-preview">
                                                         {cleanPreview}
                                                     </div>
                                                 </div>
@@ -560,6 +557,7 @@ function HomePage() {
                                                     fontSize: '10.5px',
                                                     color: TEXT_SECONDARY,
                                                     whiteSpace: 'nowrap',
+                                                    flexShrink: 0,
                                                     marginTop: '2px'
                                                 }}>
                                                     {activity.time ? new Date(activity.time).toLocaleDateString() : ''}
@@ -576,11 +574,14 @@ function HomePage() {
                         </div>
 
                         {/* AI Insights & Alerts Feed */}
-                        <div style={{
-                            padding: '22px', borderRadius: '14px',
-                            background: SURFACE,
-                            border: `1px solid ${BORDER}`
-                        }}>
+                        <div
+                            className="lf-panel-card"
+                            style={{
+                                padding: '22px', borderRadius: '14px',
+                                background: SURFACE,
+                                border: `1px solid ${BORDER}`
+                            }}
+                        >
                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                                     <Zap size={16} style={{ color: ACCENT_YELLOW }} />
@@ -660,6 +661,15 @@ function HomePage() {
             <style>{`
                 @keyframes lf-spin { to { transform: rotate(360deg); } }
                 .spin { animation: lf-spin 1s linear infinite; }
+
+                .lf-home-container {
+                    width: 100%;
+                    max-width: 1240px;
+                    min-width: 0;
+                    margin: 0 auto;
+                    padding: 8px 12px 24px;
+                    box-sizing: border-box;
+                }
 
                 /* Header row with time filter */
                 .lf-header-row {
@@ -782,10 +792,15 @@ function HomePage() {
                     grid-template-columns: repeat(4, minmax(0, 1fr));
                     gap: 16px;
                     margin-bottom: 24px;
+                    width: 100%;
+                    max-width: 100%;
+                    min-width: 0;
                 }
                 .lf-metric-card {
                     display: flex;
                     flex-direction: column;
+                    min-width: 0;
+                    box-sizing: border-box;
                     padding: 20px 22px;
                     border-radius: 14px;
                     background: ${SURFACE};
@@ -846,6 +861,7 @@ function HomePage() {
                     line-height: 1.2;
                     color: ${TEXT_PRIMARY};
                     margin-bottom: 4px;
+                    overflow-wrap: anywhere;
                 }
                 .lf-metric-label {
                     font-size: 13px;
@@ -855,9 +871,27 @@ function HomePage() {
                 /* Panels */
                 .lf-dashboard-panels {
                     display: grid;
-                    grid-template-columns: 1fr 1fr;
+                    grid-template-columns: repeat(2, minmax(0, 1fr));
                     gap: 20px;
                     align-items: start;
+                    width: 100%;
+                    max-width: 100%;
+                    min-width: 0;
+                }
+                .lf-panel-card {
+                    min-width: 0;
+                    width: 100%;
+                    max-width: 100%;
+                    box-sizing: border-box;
+                    overflow: hidden;
+                }
+                .lf-activity-list {
+                    display: flex;
+                    flex-direction: column;
+                    gap: 8px;
+                    min-width: 0;
+                    width: 100%;
+                    max-width: 100%;
                 }
 
                 /* Recent Activity Rows & Sender Role Pills */
@@ -869,7 +903,23 @@ function HomePage() {
                     border-radius: 10px;
                     background: transparent;
                     cursor: pointer;
+                    min-width: 0;
+                    width: 100%;
+                    max-width: 100%;
+                    box-sizing: border-box;
                     transition: background 0.15s ease;
+                }
+                .lf-activity-preview {
+                    font-size: 12px;
+                    color: ${TEXT_SECONDARY};
+                    line-height: 1.45;
+                    display: -webkit-box;
+                    -webkit-line-clamp: 2;
+                    -webkit-box-orient: vertical;
+                    overflow: hidden;
+                    overflow-wrap: anywhere;
+                    word-break: break-word;
+                    max-width: 100%;
                 }
                 .lf-activity-row:hover {
                     background: var(--bg-hover, #2A2C33);
@@ -938,6 +988,7 @@ function HomePage() {
                     color: ${TEXT_PRIMARY};
                     margin: 0 0 4px 0;
                     line-height: 1.35;
+                    overflow-wrap: anywhere;
                 }
                 .lf-alert-text {
                     margin: 0;
@@ -946,6 +997,7 @@ function HomePage() {
                     color: ${TEXT_PRIMARY};
                     opacity: 0.92;
                     line-height: 1.48;
+                    overflow-wrap: anywhere;
                     word-break: break-word;
                 }
                 .lf-alert-footer {
@@ -984,16 +1036,19 @@ function HomePage() {
                         grid-template-columns: repeat(2, minmax(0, 1fr));
                     }
                     .lf-dashboard-panels {
-                        grid-template-columns: 1fr;
+                        grid-template-columns: minmax(0, 1fr);
                     }
                 }
                 @media (max-width: 640px) {
+                    .lf-home-container {
+                        padding: 0 0 16px;
+                    }
                     .lf-header-row {
                         flex-direction: column;
                         align-items: flex-start;
                     }
                     .lf-metric-grid {
-                        grid-template-columns: 1fr;
+                        grid-template-columns: minmax(0, 1fr);
                     }
                     .lf-alert-action-btn {
                         width: 100%;

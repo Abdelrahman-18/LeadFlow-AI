@@ -4,6 +4,7 @@ import { AuthProvider } from './context/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import ManagerLayout from './components/ManagerLayout';
 import LoginScreen from './pages/LoginScreen';
+import BrandLogo from './components/BrandLogo';
 
 // Lazy load pages for better performance
 const HomePage = lazy(() => import('./pages/HomePage'));
@@ -56,32 +57,20 @@ const LoadingFallback = () => (
                     top: '50%',
                     left: '50%',
                     transform: 'translate(-50%, -50%)',
-                    width: '40px',
-                    height: '40px',
-                    borderRadius: '12px',
-                    background: 'var(--brand-gradient, linear-gradient(135deg, #805BE7 0%, #5E3FC4 100%))',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    fontSize: '16px',
-                    fontWeight: '800',
-                    color: '#fff',
                     animation: 'lf-pulse 2s ease-in-out infinite',
                 }}>
-                    LF
+                    <BrandLogo variant="mark" alt="LeadFlow AI" style={{ width: '40px', height: '40px' }} />
                 </div>
             </div>
             {/* Brand text */}
-            <div style={{
-                fontSize: '1.1rem',
-                fontWeight: 700,
-                letterSpacing: '0.1em',
-                textTransform: 'uppercase',
-                background: 'linear-gradient(135deg, #9B7DF0, #805BE7)',
-                WebkitBackgroundClip: 'text',
-                WebkitTextFillColor: 'transparent',
-                marginBottom: '6px',
-            }}>LeadFlow AI</div>
+            <BrandLogo
+                variant="full"
+                alt="LeadFlow AI"
+                style={{ height: '24px', width: 'auto', margin: '0 auto 8px' }}
+            />
             <div style={{
                 fontSize: '0.7rem',
                 letterSpacing: '0.2em',

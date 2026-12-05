@@ -50,9 +50,12 @@ const AppLayout = () => {
     return (
         <div style={{
             display: 'flex',
+            width: '100%',
+            maxWidth: '100%',
             minHeight: '100vh',
             background: 'var(--bg-page, #111214)',
             position: 'relative',
+            overflowX: 'clip',
         }}>
             {/* Mobile Top Toggle Button when sidebar is hidden on small screens */}
             {isMobile && isSidebarCollapsed && (
@@ -104,12 +107,16 @@ const AppLayout = () => {
             />
 
             <main style={{
-                flex: 1,
+                flex: '1 1 0%',
+                minWidth: 0,
                 width: `calc(100% - ${sidebarWidth})`,
+                maxWidth: `calc(100% - ${sidebarWidth})`,
                 marginInlineStart: sidebarWidth,
                 padding: isMobile ? '64px 16px 24px' : '24px',
+                boxSizing: 'border-box',
+                overflowX: 'clip',
                 overflowY: 'auto',
-                transition: 'margin-inline-start 250ms cubic-bezier(0.4, 0, 0.2, 1), width 250ms cubic-bezier(0.4, 0, 0.2, 1), padding 250ms ease',
+                transition: 'margin-inline-start 250ms cubic-bezier(0.4, 0, 0.2, 1), width 250ms cubic-bezier(0.4, 0, 0.2, 1), max-width 250ms cubic-bezier(0.4, 0, 0.2, 1), padding 250ms ease',
             }}>
                 <Outlet />
             </main>

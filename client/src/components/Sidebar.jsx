@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../context/AuthContext';
 import LanguageSwitcher from './LanguageSwitcher';
+import BrandLogo from './BrandLogo';
 import leadflowService from '../services/leadflowService';
 import { getActiveOrganizationId, setActiveOrganizationId } from '../utils/organization';
 import {
@@ -247,38 +248,33 @@ const Sidebar = ({ isSidebarCollapsed: controlledCollapsed, onToggleSidebar, isM
         }
     };
 
+    const handleBrandClick = () => {
+        setSearchQuery('');
+        setIsSearchOpen(false);
+        if (isMobile && !isSidebarCollapsed && onToggleSidebar) {
+            onToggleSidebar();
+        }
+    };
+
     return (
         <aside
-            className={`sidebar ${isSidebarCollapsed ? 'collapsed w-16' : 'w-64'}`}
+            className={`sidebar ${isSidebarCollapsed ? 'collapsed' : ''}`}
             aria-label="Sidebar Navigation"
         >
-            {/* Header — LeadFlow AI Brand + Collapse Toggle */}
+            {/* Header — Clickable Theme-Aware Brand Logo + Separate Collapse Toggle */}
             <div className="sidebar-header">
-                {!isSidebarCollapsed && (
-                    <>
-                        <div className="sidebar-logo">
-                            <div style={{
-                                width: '34px',
-                                height: '34px',
-                                borderRadius: '10px',
-                                background: 'var(--brand-gradient)',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                fontSize: '13px',
-                                fontWeight: '800',
-                                color: '#fff',
-                                letterSpacing: '0.5px'
-                            }}>
-                                LF
-                            </div>
-                        </div>
-                        <div className="sidebar-branding">
-                            <div className="brand-name" style={{ fontSize: '15px', fontWeight: '700' }}>LeadFlow</div>
-                            <div className="product-name" style={{ fontSize: '10px', color: 'var(--text-muted)', letterSpacing: '0.5px' }}>Revenue Ops</div>
-                        </div>
-                    </>
-                )}
+                <Link
+                    to="/leadflow"
+                    className="sidebar-brand-link"
+                    aria-label="Go to LeadFlow Dashboard"
+                    title="Go to LeadFlow Dashboard"
+                    onClick={handleBrandClick}
+                >
+                    <BrandLogo
+                        variant={isSidebarCollapsed ? 'mark' : 'full'}
+                        className={isSidebarCollapsed ? 'sidebar-brand-mark' : 'sidebar-brand-logo'}
+                    />
+                </Link>
 
                 <button
                     type="button"
