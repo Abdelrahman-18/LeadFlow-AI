@@ -4,8 +4,8 @@ import leadflowService from '../services/leadflowService';
 import { getActiveOrganizationId } from '../utils/organization';
 import {
     Puzzle, MessageSquare, Globe, Mail, Database,
-    Bot, Send, ExternalLink, Loader2, AlertCircle,
-    CheckCircle, PhoneCall, X, Copy, Check, KeyRound, Settings2
+    Bot, Send, ExternalLink, Loader2, AlertCircle, AlertTriangle,
+    CheckCircle, PhoneCall, X, Copy, Check, KeyRound, Settings2, RefreshCw
 } from 'lucide-react';
 
 const CONFIGURABLE_CHANNEL_IDS = new Set(['telegram', 'messenger', 'whatsapp', 'instagram']);
@@ -130,6 +130,82 @@ function computeChannelConnected(id, settingsData) {
     return Boolean(savedFlags[id]);
 }
 
+function getChannelVerificationEntry(id, settingsData) {
+    return (
+        settingsData?.channelVerification?.[id] ||
+        settingsData?.settings?.channelVerification?.[id] ||
+        null
+    );
+}
+
+function getChannelStatusInfo(id, settingsData) {
+    const hasCreds = computeChannelConnected(id, settingsData);
+    if (!CONFIGURABLE_CHANNEL_IDS.has(id)) {
+        return hasCreds
+            ? { label: 'Connected', tone: 'green', accountLabel: null, warning: null, lastError: null }
+            : { label: 'Not Configured', tone: 'muted', accountLabel: null, warning: null, lastError: null };
+    }
+
+    if (!hasCreds) {
+        return { label: 'Not Configured', tone: 'muted', accountLabel: null, warning: null, lastError: null };
+    }
+
+    const ver = getChannelVerificationEntry(id, settingsData);
+    if (ver?.verified === true && ver?.webhookRegistered !== false) {
+        return {
+            label: 'Verified & Live',
+            tone: 'green',
+            accountLabel: ver.accountLabel || null,
+            warning: ver.warning || null,
+            lastError: null,
+        };
+    }
+    if (ver?.verified === true && ver?.webhookRegistered === false) {
+        return {
+            label: 'Verified (Webhook Action Needed)',
+            tone: 'amber',
+            accountLabel: ver.accountLabel || null,
+            warning: ver.warning || null,
+            lastError: null,
+        };
+    }
+
+    return {
+        label: 'Saved (Unverified)',
+        tone: 'slate',
+        accountLabel: ver?.accountLabel || null,
+        warning: null,
+        lastError: ver?.verified === false ? ver.lastError || null : null,
+    };
+}
+
+const STATUS_BADGE_STYLES = {
+    green: {
+        border: 'rgba(52, 211, 153, 0.35)',
+        bg: 'rgba(52, 211, 153, 0.12)',
+        dot: '#34D399',
+        text: '#34D399',
+    },
+    amber: {
+        border: 'rgba(245, 158, 11, 0.35)',
+        bg: 'rgba(245, 158, 11, 0.12)',
+        dot: '#F59E0B',
+        text: '#FBBF24',
+    },
+    slate: {
+        border: 'rgba(148, 163, 184, 0.3)',
+        bg: 'rgba(148, 163, 184, 0.12)',
+        dot: '#94A3B8',
+        text: '#CBD5E1',
+    },
+    muted: {
+        border: 'var(--border-subtle, #34363E)',
+        bg: 'rgba(169, 173, 184, 0.1)',
+        dot: '#717684',
+        text: 'var(--text-muted, #A9ADB8)',
+    },
+};
+
 function IntegrationsPage() {
     const { user } = useAuth();
     const activeOrgId = getActiveOrganizationId(user);
@@ -144,7 +220,10 @@ function IntegrationsPage() {
     // Channel configuration modal state
     const [activeChannelId, setActiveChannelId] = useState(null);
     const [savingModal, setSavingModal] = useState(false);
+    const [verifyingModal, setVerifyingModal] = useState(false);
     const [modalError, setModalError] = useState(null);
+    const [modalWarning, setModalWarning] = useState(null);
+    const [modalSuccess, setModalSuccess] = useState(null);
     const [copiedKey, setCopiedKey] = useState(null);
     const [formState, setFormState] = useState({
         metaVerifyToken: '',
@@ -186,16 +265,48 @@ function IntegrationsPage() {
     useEffect(() => {
         if (!activeChannelId) return undefined;
         const onKeyDown = (e) => {
-            if (e.key === 'Escape' && !savingModal) {
+            if (e.key === 'Escape' && !savingModal && !verifyingModal) {
                 setActiveChannelId(null);
             }
         };
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
-    }, [activeChannelId, savingModal]);
+    }, [activeChannelId, savingModal, verifyingModal]);
+
+    const applyVerificationFeedback = (channelId, result) => {
+        if (!result) {
+            setModalSuccess('Channel credentials saved.');
+            return;
+        }
+        if (result.ok) {
+            const label = result.accountLabel ? ` (${result.accountLabel})` : '';
+            const webhookSuffix =
+                result.webhookRegistered === true
+                    ? ' Webhook registered automatically.'
+                    : result.webhookRegistered === false
+                    ? ' Credentials valid, webhook registration needs attention.'
+                    : '';
+            setModalSuccess(`Verified${label}.${webhookSuffix}`);
+            setModalWarning(result.warning || null);
+            setModalError(null);
+        } else {
+            setModalSuccess(null);
+            setModalWarning(null);
+            setModalError(result.error || 'Channel verification failed.');
+        }
+    };
 
     const openChannelModal = (channelId) => {
-        setModalError(null);
+        const existingVer = getChannelVerificationEntry(channelId, settingsData);
+        setModalError(existingVer?.verified === false ? existingVer.lastError || null : null);
+        setModalWarning(existingVer?.verified === true ? existingVer.warning || null : null);
+        setModalSuccess(
+            existingVer?.verified === true
+                ? `Verified${existingVer.accountLabel ? ` (${existingVer.accountLabel})` : ''}${
+                      existingVer.webhookRegistered === true ? ' · Webhook registered' : ''
+                  }`
+                : null
+        );
         setCopiedKey(null);
         setFormState({
             metaVerifyToken: settingsData.metaVerifyToken || 'leadflow_meta_verify_token',
@@ -224,20 +335,65 @@ function IntegrationsPage() {
         }
     };
 
+    const handleVerifyChannel = async () => {
+        if (!activeChannelId || savingModal || verifyingModal) return;
+
+        setVerifyingModal(true);
+        setModalError(null);
+        setModalWarning(null);
+        setModalSuccess(null);
+        setSuccessBanner(null);
+
+        try {
+            const res = await leadflowService.verifyChannel(activeChannelId);
+            if (res?.settings) {
+                setSettingsData(res.settings);
+            }
+            applyVerificationFeedback(activeChannelId, res);
+            if (res?.ok) {
+                const target = BASE_INTEGRATIONS.find((i) => i.id === activeChannelId);
+                setSuccessBanner(
+                    `${target?.name || 'Channel'} verified${
+                        res.accountLabel ? ` (${res.accountLabel})` : ''
+                    }.`
+                );
+                setTimeout(() => setSuccessBanner(null), 4500);
+            }
+        } catch (err) {
+            setModalError(
+                err?.response?.data?.error ||
+                    err?.response?.data?.message ||
+                    err?.message ||
+                    'Failed to verify saved channel credentials.'
+            );
+        } finally {
+            setVerifyingModal(false);
+        }
+    };
+
     const handleSaveChannel = async (e) => {
         e.preventDefault();
-        if (!activeChannelId) return;
+        if (!activeChannelId || savingModal || verifyingModal) return;
+
+        if (activeChannelId === 'telegram' && !formState.telegramBotToken.trim()) {
+            if (settingsData.hasTelegramBotToken) {
+                await handleVerifyChannel();
+                return;
+            }
+            setModalError('Please enter your Telegram Bot Token to verify.');
+            return;
+        }
 
         setSavingModal(true);
         setModalError(null);
+        setModalWarning(null);
+        setModalSuccess(null);
         setSuccessBanner(null);
 
         const payload = {};
 
         if (activeChannelId === 'telegram') {
-            if (formState.telegramBotToken.trim()) {
-                payload.telegramBotToken = formState.telegramBotToken.trim();
-            }
+            payload.telegramBotToken = formState.telegramBotToken.trim();
         } else if (activeChannelId === 'messenger') {
             if (formState.metaVerifyToken.trim()) {
                 payload.metaVerifyToken = formState.metaVerifyToken.trim();
@@ -270,16 +426,32 @@ function IntegrationsPage() {
         try {
             const updated = await leadflowService.updateChannelSettings(payload);
             setSettingsData(updated);
-            setActiveChannelId(null);
+            setFormState((prev) => ({
+                ...prev,
+                telegramBotToken: '',
+                facebookPageAccessToken: '',
+                whatsappAccessToken: '',
+                instagramAccessToken: '',
+            }));
+            const channelVerResult = updated?.verification?.[activeChannelId];
+            applyVerificationFeedback(activeChannelId, channelVerResult);
+
             const target = BASE_INTEGRATIONS.find((i) => i.id === activeChannelId);
-            setSuccessBanner(`${target?.name || 'Channel'} configuration saved.`);
-            setTimeout(() => setSuccessBanner(null), 4000);
-            await loadIntegrationState();
+            setSuccessBanner(
+                `${target?.name || 'Channel'} verified and saved${
+                    channelVerResult?.accountLabel ? ` (${channelVerResult.accountLabel})` : ''
+                }.`
+            );
+            setTimeout(() => setSuccessBanner(null), 4500);
         } catch (err) {
+            const apiErr = err?.response?.data;
+            const channelDetail = apiErr?.details?.[activeChannelId];
             setModalError(
-                err?.response?.data?.error ||
+                channelDetail ||
+                    apiErr?.message ||
+                    apiErr?.error ||
                     err?.message ||
-                    'Failed to save channel configuration.'
+                    'Failed to verify and save channel configuration.'
             );
         } finally {
             setSavingModal(false);
@@ -315,10 +487,14 @@ function IntegrationsPage() {
         }
     };
 
-    const integrations = BASE_INTEGRATIONS.map((item) => ({
-        ...item,
-        connected: computeChannelConnected(item.id, settingsData),
-    }));
+    const integrations = BASE_INTEGRATIONS.map((item) => {
+        const statusInfo = getChannelStatusInfo(item.id, settingsData);
+        return {
+            ...item,
+            connected: computeChannelConnected(item.id, settingsData),
+            statusInfo,
+        };
+    });
 
     const filtered =
         categoryFilter === 'all'
@@ -331,6 +507,9 @@ function IntegrationsPage() {
     const activeWebhookUrl = activeChannelId
         ? settingsData?.webhookUrls?.[activeChannelId] || ''
         : '';
+    const activeHasSavedCredentials = activeChannelId
+        ? computeChannelConnected(activeChannelId, settingsData)
+        : false;
 
     return (
         <div style={{ padding: '24px 32px', maxWidth: '1120px', margin: '0 auto' }}>
@@ -417,66 +596,80 @@ function IntegrationsPage() {
                     {filtered.map((integration) => {
                         const Icon = integration.icon;
                         const isChannel = CONFIGURABLE_CHANNEL_IDS.has(integration.id);
+                        const statusInfo = integration.statusInfo;
+                        const badgeTheme = STATUS_BADGE_STYLES[statusInfo.tone] || STATUS_BADGE_STYLES.muted;
                         return (
                             <div
                                 key={integration.id}
                                 style={{
                                     padding: '24px', borderRadius: '14px',
                                     background: 'var(--bg-surface, #1E2025)',
-                                    border: integration.connected
-                                        ? '1px solid rgba(52, 211, 153, 0.35)'
-                                        : '1px solid var(--border-subtle, #34363E)',
+                                    border: `1px solid ${badgeTheme.border}`,
                                     transition: 'all 0.25s',
-                                    position: 'relative', overflow: 'hidden'
+                                    position: 'relative', overflow: 'hidden',
+                                    display: 'flex', flexDirection: 'column', justifyContent: 'space-between'
                                 }}
                             >
-                                <div style={{
-                                    position: 'absolute', top: '16px', right: '16px',
-                                    display: 'flex', alignItems: 'center', gap: '6px',
-                                    padding: '3px 8px', borderRadius: '999px',
-                                    background: integration.connected
-                                        ? 'rgba(52, 211, 153, 0.12)'
-                                        : 'rgba(169, 173, 184, 0.1)',
-                                }}>
-                                    <span style={{
-                                        width: '7px', height: '7px', borderRadius: '50%',
-                                        background: integration.connected ? '#34D399' : '#717684',
-                                        boxShadow: integration.connected ? '0 0 8px rgba(52,211,153,0.6)' : 'none'
-                                    }} />
-                                    <span style={{
-                                        fontSize: '11px',
-                                        color: integration.connected ? '#34D399' : 'var(--text-muted, #A9ADB8)',
-                                        fontWeight: 600
-                                    }}>
-                                        {integration.connected ? 'Connected' : 'Not Configured'}
-                                    </span>
-                                </div>
-
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '14px', marginBottom: '14px', paddingRight: '96px' }}>
+                                <div>
                                     <div style={{
-                                        width: '44px', height: '44px', borderRadius: '12px', flexShrink: 0,
-                                        background: integration.bgGradient || 'var(--brand-gradient)',
-                                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                        boxShadow: '0 4px 14px rgba(0,0,0,0.3)'
+                                        display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between',
+                                        gap: '10px', marginBottom: '14px'
                                     }}>
-                                        <Icon size={22} color="#fff" />
-                                    </div>
-                                    <div>
-                                        <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700, color: 'var(--text-primary, #F5F6FA)' }}>
-                                            {integration.name}
-                                        </h3>
-                                        <span style={{ fontSize: '11px', color: 'var(--text-muted, #A9ADB8)', textTransform: 'capitalize' }}>
-                                            {integration.category}
-                                        </span>
-                                    </div>
-                                </div>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+                                            <div style={{
+                                                width: '44px', height: '44px', borderRadius: '12px', flexShrink: 0,
+                                                background: integration.bgGradient || 'var(--brand-gradient)',
+                                                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                                boxShadow: '0 4px 14px rgba(0,0,0,0.3)'
+                                            }}>
+                                                <Icon size={22} color="#fff" />
+                                            </div>
+                                            <div style={{ minWidth: 0 }}>
+                                                <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700, color: 'var(--text-primary, #F5F6FA)' }}>
+                                                    {integration.name}
+                                                </h3>
+                                                {statusInfo.accountLabel ? (
+                                                    <div style={{
+                                                        fontSize: '11px', color: badgeTheme.text, fontWeight: 600,
+                                                        whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginTop: '2px'
+                                                    }}>
+                                                        {statusInfo.accountLabel}
+                                                    </div>
+                                                ) : (
+                                                    <span style={{ fontSize: '11px', color: 'var(--text-muted, #A9ADB8)', textTransform: 'capitalize' }}>
+                                                        {integration.category}
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </div>
 
-                                <p style={{
-                                    margin: '0 0 20px 0', fontSize: '12px', color: 'var(--text-muted, #A9ADB8)',
-                                    lineHeight: 1.6, minHeight: '38px'
-                                }}>
-                                    {integration.description}
-                                </p>
+                                        <div style={{
+                                            display: 'inline-flex', alignItems: 'center', gap: '6px',
+                                            padding: '4px 9px', borderRadius: '999px', flexShrink: 0,
+                                            background: badgeTheme.bg,
+                                        }}>
+                                            <span style={{
+                                                width: '7px', height: '7px', borderRadius: '50%',
+                                                background: badgeTheme.dot,
+                                                boxShadow: statusInfo.tone === 'green' ? '0 0 8px rgba(52,211,153,0.6)' : 'none'
+                                            }} />
+                                            <span style={{
+                                                fontSize: '11px',
+                                                color: badgeTheme.text,
+                                                fontWeight: 600
+                                            }}>
+                                                {statusInfo.label}
+                                            </span>
+                                        </div>
+                                    </div>
+
+                                    <p style={{
+                                        margin: '0 0 18px 0', fontSize: '12px', color: 'var(--text-muted, #A9ADB8)',
+                                        lineHeight: 1.6, minHeight: '38px'
+                                    }}>
+                                        {integration.description}
+                                    </p>
+                                </div>
 
                                 <div style={{
                                     display: 'flex', alignItems: 'center', justifyContent: 'space-between',
@@ -549,7 +742,7 @@ function IntegrationsPage() {
                     role="dialog"
                     aria-modal="true"
                     aria-label={`Configure ${activeChannelMeta.name}`}
-                    onClick={() => !savingModal && setActiveChannelId(null)}
+                    onClick={() => !savingModal && !verifyingModal && setActiveChannelId(null)}
                     style={{
                         position: 'fixed', inset: 0, zIndex: 1200,
                         background: 'rgba(0, 0, 0, 0.72)', backdropFilter: 'blur(4px)',
@@ -580,13 +773,13 @@ function IntegrationsPage() {
                                         Configure {activeChannelMeta.name}
                                     </h2>
                                     <div style={{ fontSize: '12px', color: 'var(--text-muted, #A9ADB8)' }}>
-                                        Tokens are write-only and never returned to the browser.
+                                        Tokens are write-only and verified live before saving.
                                     </div>
                                 </div>
                             </div>
                             <button
                                 type="button"
-                                onClick={() => !savingModal && setActiveChannelId(null)}
+                                onClick={() => !savingModal && !verifyingModal && setActiveChannelId(null)}
                                 aria-label="Close modal"
                                 style={{
                                     background: 'transparent', border: '1px solid var(--border-subtle, #34363E)',
@@ -603,9 +796,35 @@ function IntegrationsPage() {
                             <div style={{
                                 marginBottom: '14px', padding: '10px 12px', borderRadius: '8px',
                                 background: 'rgba(239, 68, 68, 0.12)', border: '1px solid rgba(239, 68, 68, 0.35)',
-                                color: '#FCA5A5', fontSize: '12px', display: 'flex', alignItems: 'center', gap: '8px'
+                                color: '#FCA5A5', fontSize: '12px', display: 'flex', alignItems: 'flex-start', gap: '8px',
+                                lineHeight: 1.45
                             }}>
-                                <AlertCircle size={14} /> {modalError}
+                                <AlertCircle size={14} style={{ flexShrink: 0, marginTop: '2px' }} />
+                                <span>{modalError}</span>
+                            </div>
+                        )}
+
+                        {modalSuccess && (
+                            <div style={{
+                                marginBottom: modalWarning ? '10px' : '14px', padding: '10px 12px', borderRadius: '8px',
+                                background: 'rgba(52, 211, 153, 0.12)', border: '1px solid rgba(52, 211, 153, 0.35)',
+                                color: '#6EE7B7', fontSize: '12px', display: 'flex', alignItems: 'flex-start', gap: '8px',
+                                lineHeight: 1.45
+                            }}>
+                                <CheckCircle size={14} style={{ flexShrink: 0, marginTop: '2px' }} />
+                                <span>{modalSuccess}</span>
+                            </div>
+                        )}
+
+                        {modalWarning && (
+                            <div style={{
+                                marginBottom: '14px', padding: '10px 12px', borderRadius: '8px',
+                                background: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.35)',
+                                color: '#FDE68A', fontSize: '12px', display: 'flex', alignItems: 'flex-start', gap: '8px',
+                                lineHeight: 1.45
+                            }}>
+                                <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: '2px' }} />
+                                <span>{modalWarning}</span>
                             </div>
                         )}
 
@@ -813,36 +1032,68 @@ function IntegrationsPage() {
                             )}
 
                             <div style={{
-                                display: 'flex', justifyContent: 'flex-end', gap: '10px',
+                                display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                                gap: '10px', flexWrap: 'wrap',
                                 marginTop: '8px', paddingTop: '14px', borderTop: '1px solid var(--border-subtle, #2A2C33)'
                             }}>
                                 <button
                                     type="button"
-                                    disabled={savingModal}
-                                    onClick={() => setActiveChannelId(null)}
+                                    disabled={!activeHasSavedCredentials || savingModal || verifyingModal}
+                                    onClick={handleVerifyChannel}
+                                    title={
+                                        activeHasSavedCredentials
+                                            ? 'Verify saved credentials and re-sync webhook subscription'
+                                            : 'Save credentials first before testing'
+                                    }
                                     style={{
-                                        padding: '9px 16px', borderRadius: '8px',
-                                        border: '1px solid var(--border-subtle, #34363E)',
-                                        background: 'transparent', color: 'var(--text-secondary, #A9ADB8)',
-                                        fontSize: '13px', fontWeight: 600, cursor: 'pointer'
-                                    }}
-                                >
-                                    Cancel
-                                </button>
-                                <button
-                                    type="submit"
-                                    disabled={savingModal}
-                                    style={{
-                                        padding: '9px 20px', borderRadius: '8px', border: 'none',
-                                        background: 'var(--brand-gradient)', color: '#fff',
-                                        fontSize: '13px', fontWeight: 600,
-                                        cursor: savingModal ? 'not-allowed' : 'pointer',
+                                        padding: '9px 14px', borderRadius: '8px',
+                                        border: '1px solid rgba(128, 91, 231, 0.4)',
+                                        background: 'rgba(128, 91, 231, 0.12)',
+                                        color: activeHasSavedCredentials ? '#D8CCFF' : 'var(--text-muted, #6B7280)',
+                                        fontSize: '12px', fontWeight: 600,
+                                        cursor: !activeHasSavedCredentials || savingModal || verifyingModal ? 'not-allowed' : 'pointer',
+                                        opacity: !activeHasSavedCredentials ? 0.5 : 1,
                                         display: 'flex', alignItems: 'center', gap: '6px'
                                     }}
                                 >
-                                    {savingModal ? <Loader2 className="spin" size={14} /> : <KeyRound size={14} />}
-                                    {savingModal ? 'Saving...' : 'Save Channel'}
+                                    {verifyingModal ? <Loader2 className="spin" size={14} /> : <RefreshCw size={14} />}
+                                    {verifyingModal ? 'Syncing...' : 'Test & Sync Webhook'}
                                 </button>
+
+                                <div style={{ display: 'flex', gap: '10px' }}>
+                                    <button
+                                        type="button"
+                                        disabled={savingModal || verifyingModal}
+                                        onClick={() => setActiveChannelId(null)}
+                                        style={{
+                                            padding: '9px 16px', borderRadius: '8px',
+                                            border: '1px solid var(--border-subtle, #34363E)',
+                                            background: 'transparent', color: 'var(--text-secondary, #A9ADB8)',
+                                            fontSize: '13px', fontWeight: 600,
+                                            cursor: savingModal || verifyingModal ? 'not-allowed' : 'pointer'
+                                        }}
+                                    >
+                                        {modalSuccess ? 'Close' : 'Cancel'}
+                                    </button>
+                                    <button
+                                        type="submit"
+                                        disabled={savingModal || verifyingModal}
+                                        style={{
+                                            padding: '9px 20px', borderRadius: '8px', border: 'none',
+                                            background: 'var(--brand-gradient)', color: '#fff',
+                                            fontSize: '13px', fontWeight: 600,
+                                            cursor: savingModal || verifyingModal ? 'not-allowed' : 'pointer',
+                                            display: 'flex', alignItems: 'center', gap: '6px'
+                                        }}
+                                    >
+                                        {savingModal ? <Loader2 className="spin" size={14} /> : <KeyRound size={14} />}
+                                        {savingModal
+                                            ? activeChannelId === 'telegram'
+                                                ? 'Verifying with Telegram...'
+                                                : 'Verifying with Meta...'
+                                            : 'Verify & Save'}
+                                    </button>
+                                </div>
                             </div>
                         </form>
                     </div>

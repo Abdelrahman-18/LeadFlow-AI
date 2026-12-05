@@ -12,6 +12,13 @@ const { PrismaClient } = require('@prisma/client');
 const prisma = new PrismaClient();
 const n8nService = require('../../services/n8nService');
 const { authMiddleware, requireRoles } = require('../middleware/authMiddleware');
+const {
+    ALLOWED_INSTAGRAM_API_HOSTS,
+    verifyAndRegisterTelegram,
+    verifyAndRegisterMessenger,
+    verifyAndRegisterWhatsApp,
+    verifyInstagram,
+} = require('../services/channelVerifier');
 
 // ============================================================================
 // AUTH & RBAC MIDDLEWARE
@@ -1220,6 +1227,13 @@ function formatOrganizationSettingsResponse(org) {
         ),
         hasWhatsappAccessToken: Boolean(org.whatsappAccessToken),
         hasInstagramAccessToken: Boolean(org.instagramAccessToken),
+        channelVerification:
+            org.settings &&
+            typeof org.settings === 'object' &&
+            org.settings.channelVerification &&
+            typeof org.settings.channelVerification === 'object'
+                ? org.settings.channelVerification
+                : {},
         webhookUrls: {
             telegram: `${webhookBase}/inbound-telegram`,
             messenger: `${webhookBase}/inbound-messenger`,
@@ -1594,17 +1608,132 @@ router.put('/settings', requireOwnerOrAbove, async (req, res) => {
     }
 });
 
+const ALLOWED_VERIFY_CHANNELS = ['telegram', 'messenger', 'whatsapp', 'instagram'];
+
+function asPlainObject(value) {
+    return value && typeof value === 'object' && !Array.isArray(value) ? { ...value } : {};
+}
+
+function buildChannelVerificationEntry(result, prevEntry = null) {
+    const verifiedAt = new Date().toISOString();
+    if (result?.ok) {
+        return {
+            verified: true,
+            accountLabel: result.accountLabel || null,
+            webhookRegistered: result.webhookRegistered ?? null,
+            warning: result.warning || null,
+            lastError: null,
+            verifiedAt,
+        };
+    }
+    return {
+        verified: false,
+        accountLabel: prevEntry?.accountLabel || null,
+        webhookRegistered: false,
+        warning: null,
+        lastError: result?.error || 'Verification failed',
+        verifiedAt,
+    };
+}
+
+function resolveMergedChannelCredentials(existingOrg, updateData = {}) {
+    const has = (key) => Object.prototype.hasOwnProperty.call(updateData, key);
+    const instagramApiHost = has('instagramApiHost')
+        ? updateData.instagramApiHost
+        : existingOrg.instagramApiHost || 'graph.facebook.com';
+
+    const facebookPageAccessToken = has('facebookPageAccessToken')
+        ? updateData.facebookPageAccessToken
+        : existingOrg.facebookPageAccessToken || existingOrg.messengerPageToken || null;
+
+    const instagramAccessToken = has('instagramAccessToken')
+        ? updateData.instagramAccessToken
+        : existingOrg.instagramAccessToken ||
+          (instagramApiHost === 'graph.facebook.com' ? facebookPageAccessToken : null);
+
+    return {
+        telegramBotToken: has('telegramBotToken')
+            ? updateData.telegramBotToken
+            : existingOrg.telegramBotToken || null,
+        facebookPageId: has('facebookPageId')
+            ? updateData.facebookPageId
+            : existingOrg.facebookPageId || existingOrg.messengerPageId || null,
+        facebookPageAccessToken,
+        whatsappPhoneNumberId: has('whatsappPhoneNumberId')
+            ? updateData.whatsappPhoneNumberId
+            : existingOrg.whatsappPhoneNumberId || null,
+        whatsappBusinessAccountId: has('whatsappBusinessAccountId')
+            ? updateData.whatsappBusinessAccountId
+            : existingOrg.whatsappBusinessAccountId || null,
+        whatsappAccessToken: has('whatsappAccessToken')
+            ? updateData.whatsappAccessToken
+            : existingOrg.whatsappAccessToken || null,
+        instagramAccountId: has('instagramAccountId')
+            ? updateData.instagramAccountId
+            : existingOrg.instagramAccountId || null,
+        instagramApiHost,
+        instagramAccessToken,
+    };
+}
+
+async function runChannelVerification(channel, creds, organizationId) {
+    switch (channel) {
+        case 'telegram':
+            return verifyAndRegisterTelegram({
+                token: creds.telegramBotToken,
+                organizationId,
+                webhookBaseUrl: process.env.N8N_WEBHOOK_BASE_URL || '',
+            });
+        case 'messenger':
+            return verifyAndRegisterMessenger({
+                pageId: creds.facebookPageId,
+                token: creds.facebookPageAccessToken,
+            });
+        case 'whatsapp':
+            return verifyAndRegisterWhatsApp({
+                phoneNumberId: creds.whatsappPhoneNumberId,
+                wabaId: creds.whatsappBusinessAccountId,
+                token: creds.whatsappAccessToken,
+            });
+        case 'instagram':
+            return verifyInstagram({
+                accountId: creds.instagramAccountId,
+                token: creds.instagramAccessToken,
+                apiHost: creds.instagramApiHost || 'graph.facebook.com',
+            });
+        default:
+            return { ok: false, error: 'Unsupported channel' };
+    }
+}
+
 router.put('/settings/channels', requireOwnerOrAbove, async (req, res) => {
     try {
         const body = req.body || {};
+        const hasBody = (key) => Object.prototype.hasOwnProperty.call(body, key);
+        const existingOrg = await prisma.organization.findUnique({
+            where: { id: req.organizationId },
+            include: { subscription: true },
+        });
+        if (!existingOrg) {
+            return res.status(404).json({ error: 'Organization not found' });
+        }
+
         const updateData = {};
 
         for (const field of CHANNEL_NON_SECRET_FIELDS) {
-            if (Object.prototype.hasOwnProperty.call(body, field)) {
+            if (hasBody(field)) {
                 const rawVal = body[field];
                 const trimmed = rawVal === null || rawVal === undefined ? '' : String(rawVal).trim();
                 if (field === 'instagramApiHost') {
-                    updateData[field] = trimmed || 'graph.facebook.com';
+                    const resolvedHost = (trimmed || 'graph.facebook.com').toLowerCase();
+                    if (!ALLOWED_INSTAGRAM_API_HOSTS.includes(resolvedHost)) {
+                        return res.status(400).json({
+                            error: 'Channel verification failed',
+                            details: { instagram: 'Unsupported Instagram API host' },
+                            message: 'Unsupported Instagram API host',
+                        });
+                    }
+                    updateData[field] = resolvedHost;
                 } else if (field === 'metaVerifyToken') {
                     if (trimmed) updateData[field] = trimmed;
                 } else {
@@ -1614,12 +1743,98 @@ router.put('/settings/channels', requireOwnerOrAbove, async (req, res) => {
         }
 
         for (const secretField of CHANNEL_SECRET_FIELDS) {
-            if (Object.prototype.hasOwnProperty.call(body, secretField)) {
+            if (hasBody(secretField)) {
                 const rawSecret = body[secretField];
                 if (typeof rawSecret === 'string' && rawSecret.trim().length > 0) {
                     updateData[secretField] = rawSecret.trim();
                 }
             }
+        }
+
+        const creds = resolveMergedChannelCredentials(existingOrg, updateData);
+        const existingSettings = asPlainObject(existingOrg.settings);
+        const nextVerificationMap = asPlainObject(existingSettings.channelVerification);
+        const channelsToVerify = [];
+
+        if (updateData.telegramBotToken) {
+            channelsToVerify.push('telegram');
+        }
+
+        const messengerTouched =
+            hasBody('facebookPageId') || Boolean(updateData.facebookPageAccessToken);
+        if (messengerTouched) {
+            if (creds.facebookPageId || updateData.facebookPageAccessToken) {
+                channelsToVerify.push('messenger');
+            } else if (hasBody('facebookPageId') && !updateData.facebookPageId) {
+                delete nextVerificationMap.messenger;
+            }
+        }
+
+        const whatsappTouched =
+            hasBody('whatsappPhoneNumberId') ||
+            hasBody('whatsappBusinessAccountId') ||
+            hasBody('whatsappFollowupTemplate') ||
+            Boolean(updateData.whatsappAccessToken);
+        if (whatsappTouched) {
+            if (creds.whatsappPhoneNumberId || updateData.whatsappAccessToken) {
+                channelsToVerify.push('whatsapp');
+            } else if (hasBody('whatsappPhoneNumberId') && !updateData.whatsappPhoneNumberId) {
+                delete nextVerificationMap.whatsapp;
+            }
+        }
+
+        const instagramTouched =
+            hasBody('instagramAccountId') ||
+            hasBody('instagramApiHost') ||
+            Boolean(updateData.instagramAccessToken);
+        if (instagramTouched) {
+            if (creds.instagramAccountId || updateData.instagramAccessToken) {
+                channelsToVerify.push('instagram');
+            } else if (hasBody('instagramAccountId') && !updateData.instagramAccountId) {
+                delete nextVerificationMap.instagram;
+            }
+        }
+
+        const verificationResults = {};
+        const failedDetails = {};
+
+        await Promise.all(
+            channelsToVerify.map(async (channel) => {
+                const result = await runChannelVerification(channel, creds, req.organizationId);
+                verificationResults[channel] = result;
+                if (!result.ok) {
+                    failedDetails[channel] = result.error || 'Channel verification failed';
+                }
+            })
+        );
+
+        if (Object.keys(failedDetails).length > 0) {
+            return res.status(400).json({
+                error: 'Channel verification failed',
+                details: failedDetails,
+                message: Object.values(failedDetails)[0],
+            });
+        }
+
+        if (channelsToVerify.length > 0) {
+            for (const channel of channelsToVerify) {
+                nextVerificationMap[channel] = buildChannelVerificationEntry(
+                    verificationResults[channel],
+                    nextVerificationMap[channel]
+                );
+            }
+            updateData.settings = {
+                ...existingSettings,
+                channelVerification: nextVerificationMap,
+            };
+        } else if (
+            Object.keys(nextVerificationMap).length !==
+            Object.keys(asPlainObject(existingSettings.channelVerification)).length
+        ) {
+            updateData.settings = {
+                ...existingSettings,
+                channelVerification: nextVerificationMap,
+            };
         }
 
         const org = await prisma.organization.update({
@@ -1629,8 +1844,12 @@ router.put('/settings/channels', requireOwnerOrAbove, async (req, res) => {
         });
 
         return res.json({
-            message: 'Channel credentials updated',
+            message:
+                channelsToVerify.length > 0
+                    ? 'Channel credentials verified and updated'
+                    : 'Channel credentials updated',
             ...formatOrganizationSettingsResponse(org),
+            verification: verificationResults,
         });
     } catch (error) {
         if (error?.code === 'P2002') {
@@ -1640,6 +1859,86 @@ router.put('/settings/channels', requireOwnerOrAbove, async (req, res) => {
         }
         console.error('[LeadFlow Channel Settings Update] Error:', error);
         return res.status(500).json({ error: 'Failed to update channel settings' });
+    }
+});
+
+router.post('/settings/channels/verify', requireOwnerOrAbove, async (req, res) => {
+    try {
+        const channel = String(req.body?.channel || '').trim().toLowerCase();
+        if (!ALLOWED_VERIFY_CHANNELS.includes(channel)) {
+            return res.status(400).json({
+                ok: false,
+                error: `Unsupported channel. Allowed: ${ALLOWED_VERIFY_CHANNELS.join(', ')}`,
+            });
+        }
+
+        const org = await prisma.organization.findUnique({
+            where: { id: req.organizationId },
+            include: { subscription: true },
+        });
+        if (!org) {
+            return res.status(404).json({ ok: false, error: 'Organization not found' });
+        }
+
+        const creds = resolveMergedChannelCredentials(org, {});
+        const missingCredentialErrors = {
+            telegram: !creds.telegramBotToken ? 'No Telegram bot token is saved for this workspace' : null,
+            messenger:
+                !creds.facebookPageId || !creds.facebookPageAccessToken
+                    ? 'Both Facebook Page ID and Page Access Token must be saved before verifying'
+                    : null,
+            whatsapp:
+                !creds.whatsappPhoneNumberId || !creds.whatsappAccessToken
+                    ? 'Both WhatsApp Phone Number ID and Access Token must be saved before verifying'
+                    : null,
+            instagram:
+                !creds.instagramAccountId || !creds.instagramAccessToken
+                    ? 'Both Instagram Account ID and Access Token must be saved before verifying'
+                    : null,
+        };
+
+        if (missingCredentialErrors[channel]) {
+            return res.status(400).json({
+                ok: false,
+                channel,
+                error: missingCredentialErrors[channel],
+            });
+        }
+
+        const result = await runChannelVerification(channel, creds, req.organizationId);
+        const existingSettings = asPlainObject(org.settings);
+        const existingVerification = asPlainObject(existingSettings.channelVerification);
+        existingVerification[channel] = buildChannelVerificationEntry(
+            result,
+            existingVerification[channel]
+        );
+
+        const updatedOrg = await prisma.organization.update({
+            where: { id: req.organizationId },
+            data: {
+                settings: {
+                    ...existingSettings,
+                    channelVerification: existingVerification,
+                },
+            },
+            include: { subscription: true },
+        });
+
+        return res.json({
+            ok: Boolean(result.ok),
+            channel,
+            accountLabel: result.accountLabel || null,
+            webhookRegistered: result.webhookRegistered ?? null,
+            warning: result.warning || null,
+            error: result.ok ? null : result.error || 'Verification failed',
+            settings: formatOrganizationSettingsResponse(updatedOrg),
+        });
+    } catch (error) {
+        console.error('[LeadFlow Channel Verify] Error:', error);
+        return res.status(500).json({
+            ok: false,
+            error: 'Failed to verify channel credentials',
+        });
     }
 });
 

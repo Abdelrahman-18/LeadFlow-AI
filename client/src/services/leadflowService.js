@@ -441,6 +441,9 @@ const leadflowService = {
     updateChannelSettings: (payload) =>
         api.put('/leadflow/settings/channels', payload || {}).then(r => r.data),
 
+    verifyChannel: (channel) =>
+        api.post('/leadflow/settings/channels/verify', { channel }).then(r => r.data),
+
     // Owner AI Assistant (Express -> WF5)
     askAnalytics: (question, options = {}) => {
         const sessionId = options?.sessionId || options?.session_id;
